@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { SkillStore } from "../../lib/ai_core/tools/skills/index.js"
 
@@ -147,7 +148,7 @@ test("action tools: glob/grep", async () => {
   }
 })
 
-test("action tools: 越界路径与普通用户目录限制", async () => {
+test("action tools: 越界路径、普通用户只读与目录限制", async () => {
   let r = await registry.execute("read", { file_path: "../../Windows/win.ini" }, master)
   assert.match(r.error, /path escapes/)
 
@@ -155,12 +156,18 @@ test("action tools: 越界路径与普通用户目录限制", async () => {
   const file = path.join(dir, "guest.txt")
   const rel = relPath(file)
   try {
-    r = await registry.execute("write", { file_path: rel, content: "guest" }, guest)
+    r = await registry.execute("write", { file_path: rel, content: "guest" }, master)
     assert.equal(r.error, undefined)
     r = await registry.execute("read", { file_path: rel }, guest)
     assert.match(r.result, /1: guest/)
-    r = await registry.execute("edit", { file_path: rel, old_string: "guest", new_string: "ok" }, guest)
-    assert.equal(r.error, undefined)
+
+    for (const [name, args] of [
+      ["write", { file_path: rel, content: "guest" }],
+      ["edit", { file_path: rel, old_string: "guest", new_string: "ok" }],
+    ]) {
+      r = await registry.execute(name, args, guest)
+      assert.match(r.error, /未经授权/, name)
+    }
 
     r = await registry.execute("read", { file_path: "skills/skill-authoring/SKILL.md" }, guest)
     assert.match(r.result, /name: skill-authoring/)
@@ -174,6 +181,50 @@ test("action tools: 越界路径与普通用户目录限制", async () => {
       assert.match(r.error, /权限不足/, name)
     }
   } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: 普通用户可读取 logs 目录", async () => {
+  const dir = path.join(process.cwd(), "logs")
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, `aigc-action-test-${process.pid}-${Date.now()}.log`)
+  await fs.writeFile(file, "log-line\n", "utf8")
+  try {
+    const r = await registry.execute("read", { file_path: relPath(file) }, guest)
+    assert.match(r.result, /1: log-line/)
+  } finally {
+    await fs.rm(file, { force: true })
+  }
+})
+
+test("action tools: 符号链接不能绕过普通用户目录限制", async t => {
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), "aigc-outside-"))
+  const dir = await tempDir()
+  const link = path.join(dir, "escape")
+  try {
+    await fs.writeFile(path.join(outside, "secret.txt"), "TOP_SECRET_PAYLOAD", "utf8")
+    try {
+      await fs.symlink(outside, link, process.platform === "win32" ? "junction" : "dir")
+    } catch {
+      t.skip("当前环境不支持创建目录符号链接")
+      return
+    }
+
+    const relLink = relPath(link)
+    const relSecret = relPath(path.join(link, "secret.txt"))
+
+    let r = await registry.execute("read", { file_path: relSecret }, guest)
+    assert.match(r.error, /权限不足/)
+    r = await registry.execute("grep", { pattern: "TOP_SECRET_PAYLOAD", path: relLink }, guest)
+    assert.match(r.error, /权限不足/)
+    r = await registry.execute("glob", { pattern: "**/*.txt", path: relLink }, guest)
+    assert.match(r.error, /权限不足/)
+    r = await registry.execute("media", { action: "load", source: relSecret }, guest)
+    assert.match(r.result, /权限不足/)
+  } finally {
+    await fs.rm(link, { recursive: true, force: true })
+    await fs.rm(outside, { recursive: true, force: true })
     await fs.rm(dir, { recursive: true, force: true })
   }
 })

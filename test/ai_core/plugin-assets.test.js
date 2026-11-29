@@ -31,7 +31,7 @@ async function makePlugin() {
 
 test("plugin assets: 注册插件工具与技能，来源与权限正确", async () => {
   const { root, pluginDir } = await makePlugin()
-  const registry = new ToolRegistry({ config: { aigc: { tool_loading: { native: ["demo_echo"] } } } })
+  const registry = new ToolRegistry()
   const skillStore = new SkillStore([])
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore, logger: null })
   try {
@@ -66,7 +66,7 @@ test("plugin assets: 无 plugin.yaml 时跳过，不降级 package.json", async 
   const { root, pluginDir } = await makePlugin()
   await fs.rm(path.join(pluginDir, "agent", "plugin.yaml"))
   await fs.writeFile(path.join(pluginDir, "package.json"), JSON.stringify({ description: "包描述" }))
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore: new SkillStore([]), logger: null })
   try {
     await assets.load(["demo"])
@@ -80,7 +80,7 @@ test("plugin assets: 无 plugin.yaml 时跳过，不降级 package.json", async 
 test("plugin assets: 无工具的插件整体跳过", async () => {
   const { root, pluginDir } = await makePlugin()
   await fs.rm(path.join(pluginDir, "agent", "tools"), { recursive: true, force: true })
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const skillStore = new SkillStore([])
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore, logger: null })
   try {
@@ -99,7 +99,7 @@ test("plugin assets: 无工具的插件整体跳过", async () => {
 test("plugin view: 技能可选，没有技能时只返回工具", async () => {
   const { root, pluginDir } = await makePlugin()
   await fs.rm(path.join(pluginDir, "agent", "skills"), { recursive: true, force: true })
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const skillStore = new SkillStore([])
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore, logger: null })
   try {
@@ -114,7 +114,7 @@ test("plugin view: 技能可选，没有技能时只返回工具", async () => {
 
 test("plugin view: 返回插件工具与技能，非 bot_owner 隐藏写工具", async () => {
   const { root } = await makePlugin()
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const skillStore = new SkillStore([])
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore, logger: null })
   try {
@@ -140,7 +140,7 @@ test("plugin view: 返回插件工具与技能，非 bot_owner 隐藏写工具",
 
 test("plugin assets: 描述超过 tool_view 上限时拒绝", async () => {
   const { root, pluginDir } = await makePlugin()
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const logs = []
   const logger = { debug() {}, info() {}, warn() {}, error: (...args) => logs.push(args) }
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore: new SkillStore([]), logger })
@@ -156,7 +156,7 @@ test("plugin assets: 描述超过 tool_view 上限时拒绝", async () => {
 
 test("plugin assets: 与内置工具重名时拒绝注册", async () => {
   const { root } = await makePlugin()
-  const registry = new ToolRegistry({ config: {} })
+  const registry = new ToolRegistry()
   const logs = []
   const logger = { debug() {}, info() {}, warn() {}, error: (...args) => logs.push(args) }
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore: new SkillStore([]), logger })

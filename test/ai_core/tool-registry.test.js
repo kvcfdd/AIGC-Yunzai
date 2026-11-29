@@ -1,23 +1,18 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
-
-/** 测试用配置：把自定义工具放进原生列表，其余工具保持默认渐进式 */
-function testConfig(native) {
-  return { aigc: { tool_loading: { native } } }
-}
+import { NATIVE_TOOLS, ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
 
 test("ToolRegistry: 注册、导出定义、执行与异常", async () => {
-  const r = new ToolRegistry({ config: testConfig(["echo", "bad"]) })
+  const r = new ToolRegistry()
   r.register({
-    name: "echo",
+    name: "read",
     description: "echo",
     parameters: { type: "object", properties: {} },
     execute: async args => `hi ${args.name}`,
   })
 
-  assert.equal(r.getDefinitions()[0].function.name, "echo")
-  assert.deepEqual(await r.execute("echo", { name: "a" }), { name: "echo", result: "hi a" })
+  assert.equal(r.getDefinitions()[0].function.name, "read")
+  assert.deepEqual(await r.execute("read", { name: "a" }), { name: "read", result: "hi a" })
   assert.equal((await r.execute("missing", {})).error, "Unknown tool: missing")
 
   r.register({
@@ -31,8 +26,28 @@ test("ToolRegistry: 注册、导出定义、执行与异常", async () => {
   assert.equal(r.tools.has("bad"), false)
 })
 
+test("ToolRegistry: 默认清单直接挂载，其余工具渐进式", () => {
+  const r = new ToolRegistry()
+  for (const name of NATIVE_TOOLS) r.register({ name, execute: async () => "" })
+  r.register({ name: "extra", description: "extra", execute: async () => "" })
+
+  assert.deepEqual(
+    r
+      .getDefinitions()
+      .map(item => item.function.name)
+      .sort(),
+    [...NATIVE_TOOLS].sort(),
+  )
+  assert.equal(r.isNative("extra"), false)
+  assert.equal(
+    r.getDefinitions().some(item => item.function.name === "extra"),
+    false,
+  )
+  assert.ok(r.catalog().some(item => item.name === "extra"))
+})
+
 test("ToolRegistry: master-only 工具对所有人可见，仅 master 可执行", async () => {
-  const r = new ToolRegistry({ config: testConfig(["pwsh"]) })
+  const r = new ToolRegistry()
   r.register({ name: "pwsh", execute: async () => "ok" })
 
   assert.equal(
@@ -44,12 +59,12 @@ test("ToolRegistry: master-only 工具对所有人可见，仅 master 可执行"
 })
 
 test("ToolRegistry: enabled 开关", async () => {
-  const r = new ToolRegistry({ config: testConfig(["gated"]) })
+  const r = new ToolRegistry()
   let on = false
-  r.register({ name: "gated", execute: async () => "ok" }, { enabled: () => on })
+  r.register({ name: "media", execute: async () => "ok" }, { enabled: () => on })
   assert.equal(r.getDefinitions().length, 0)
-  assert.equal((await r.execute("gated", {})).error, "Tool gated 未开启")
+  assert.equal((await r.execute("media", {})).error, "Tool media 未开启")
   on = true
   assert.equal(r.getDefinitions().length, 1)
-  assert.deepEqual(await r.execute("gated", {}), { name: "gated", result: "ok" })
+  assert.deepEqual(await r.execute("media", {}), { name: "media", result: "ok" })
 })

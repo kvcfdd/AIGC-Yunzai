@@ -497,7 +497,7 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 `tools/tool-registry.js` 是全局工具注册中心：
 
 - 工具定义：`name` / `description` / `parameters`（JSON Schema）/ `execute` / `permission` / `enabled` / `source`。
-- **渐进式加载**：只有 `aigc.tool_loading.native` 中的工具直接挂载为函数定义；其余工具通过 `tool_view` 查看 schema、通过 `tool_exec` 执行。
+- **渐进式加载**：固定清单（read / write / edit / glob / grep / pwsh / bash / skill / media / tool_view / tool_exec / plugin_view）直接挂载为函数定义；其余工具通过 `tool_view` 查看 schema、通过 `tool_exec` 执行。
 - 插件工具与 MCP 工具始终是渐进式；`tool_view` / `tool_exec` / `plugin_view` 本身始终直接挂载。
 - 插件工具不直接进入 `<available_tools>`：提示词只展示 `<plugins>` 插件目录（名称 + 插件级描述），模型用 `plugin_view` 查看某插件的工具与技能后，再走 `tool_view` / `tool_exec` / `skill`。
 - 工具执行上下文由 `tool-context.js` 注入服务（配置、记忆、LLM、调度、技能、插件资产、Redis、日志、Bot、注入器），工具不直接依赖全局单例。
@@ -514,8 +514,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 
 权限与边界：
 
-- `pwsh` / `bash` 仅 bot_owner 可执行；
-- 非 bot_owner 的文件工具被限制在 `data/aigc/chat`、`data/aigc/tmp`、`temp`、`skills`、`data/skills` 等目录；
+- `pwsh` / `bash` / `write` / `edit` 仅 bot_owner 可执行；
+- 非 bot_owner 只能读取与搜索，且限制在 `data/aigc/chat`、`data/aigc/tmp`、`temp`、`skills`、`data/skills`、`logs` 等目录；
 - 路径解析会拒绝越界与项目根目录操作；
 - 写入使用原子替换；
 - 工具参数做轻量 JSON Schema 校验；
@@ -726,7 +726,7 @@ node-schedule → schedule 任务 → injectMessage
 - **浏览器单例**：禁止直接启动 Chromium；所有渲染必须经过 `browser.runTask()` 并自行关闭 context。
 - **宿主与游戏插件源码耦合**：miao/genshin 的目录、import map、资源路径、模型导入都是硬依赖。
 - **更新会覆盖工作区**：`#更新`、`#全部更新`、维护任务可能执行 `git reset --hard`；插件目录中的未提交修改有丢失风险。
-- **AI 权限边界**：Shell 工具仅 bot_owner；非 bot_owner 文件访问被限制在固定目录；工具结果与历史消息按“不可信数据”处理。
+- **AI 权限边界**：Shell 与写入工具（write / edit）仅 bot_owner；非 bot_owner 只能读取固定目录内的内容；工具结果与历史消息按“不可信数据”处理。
 - **提示词注入边界**：技能正文是操作说明；工具描述、工具结果、群聊历史、记忆内容只作为数据；系统生成的标签才可信。
 - **面向用户的中文**：注释、日志、回复、技能与插件文档以中文为主；代码风格遵循仓库 Prettier 配置。
 - **平台差异收敛在适配器**：插件层不应直接依赖 OneBot/QQBot 的原始事件结构，应使用统一事件字段。
