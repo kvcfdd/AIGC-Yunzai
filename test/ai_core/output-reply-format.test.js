@@ -53,10 +53,12 @@ test("output: 残留协议标签不泄漏", () => {
   assert.deepEqual(parseReplyParts("<voice></voice>文字"), [{ type: "text", text: "文字" }])
 })
 
-test("output: 语音文本清洗", () => {
-  assert.equal(sanitizeVoiceText("[笑]你好😀 <xix> 世界"), "你好 世界")
-  assert.equal(sanitizeVoiceText("**重点** 内容"), "重点 内容")
-  assert.equal(sanitizeVoiceText("😀[滑稽]"), "")
+test("output: 语音文本只清 XML 标签，保留换行与标点", () => {
+  assert.equal(sanitizeVoiceText("<xix>你好。</xix>\n第二行！"), "你好。\n第二行！")
+  assert.equal(sanitizeVoiceText("第一句。\n\n第二句？"), "第一句。\n\n第二句？", "换行与标点原样保留")
+  assert.equal(sanitizeVoiceText("**重点** [笑] 😀"), "**重点** [笑] 😀", "只去标签，其余内容不清理")
+  assert.equal(sanitizeVoiceText("a < b\nc > d"), "a < b\nc > d", "孤立尖括号不跨行吞内容")
+  assert.equal(sanitizeVoiceText(undefined), "")
 })
 
 test("output: 引用前缀清理", () => {
