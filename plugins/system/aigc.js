@@ -1,4 +1,5 @@
 import cfg from "../../lib/config/config.js"
+import { clearPersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
 import { DEFAULT_RETENTION_DAYS, pruneStats } from "../../lib/ai_core/memory/retention.js"
 import { evaluateTrigger } from "../../lib/ai_core/perception/trigger.js"
 
@@ -19,6 +20,7 @@ export class AigcFallback extends plugin {
         { reg: /^#开启aigc$/i, fnc: "aigcOn" },
         { reg: /^#结束对话$/i, fnc: "clearConv" },
         { reg: /^#结束全部对话$/i, fnc: "clearAllConv", permission: "master" },
+        { reg: /^#(删除|清除|清理)(全部)?记忆$/i, fnc: "clearMemory" },
         { reg: /^[\s\S]+$/, fnc: "aigcChat", log: false },
       ],
     })
@@ -51,25 +53,47 @@ export class AigcFallback extends plugin {
     return this.reply("AIGC已开启", true)
   }
 
-  // 对话清除
+  // 结束对话：中止进行中的请求并清空会话上下文
   async clearConv() {
     if (Bot.aigc.requestScheduler.abort(this.e)) logger.info(`用户 ${this.e.user_id} 结束对话，已中止进行中的请求`)
 
-    const memory = Bot.aigc.memory
-    await memory.clearSession(this.e.self_id, this.e.user_id)
-    logger.info(`用户 ${this.e.user_id} 清除了对话记录与长期记忆`)
-    return this.reply("对话记录与长期记忆已清除", true)
+    await Bot.aigc.memory.clearSession(this.e.self_id, this.e.user_id)
+    logger.info(`用户 ${this.e.user_id} 结束了对话，已清除会话上下文`)
+    return this.reply("对话已结束，上下文已清除", true)
   }
 
   async clearAllConv() {
     if (!this.e.isMaster) return false
 
     const keys = Bot.aigc.requestScheduler.abortAll()
-    for (const key of keys) logger.info(`管理员清除全部对话，已中止用户 ${key.split(":").pop()} 进行中的请求`)
+    for (const key of keys) logger.info(`管理员结束全部对话，已中止用户 ${key.split(":").pop()} 进行中的请求`)
 
     await Bot.aigc.memory.clearAll()
-    logger.info("管理员清除了全部用户的对话记录与长期记忆")
-    return this.reply("已清除全部用户的对话记录与长期记忆", true)
+    logger.info("管理员结束了全部对话，已清除所有会话上下文")
+    return this.reply("已结束全部对话，会话上下文已清除", true)
+  }
+
+  // 清除记忆：删除每日总结与用户画像
+  async clearMemory() {
+    const all = /全部/.test(this.e.msg)
+    if (all && !this.e.isMaster) return false
+
+    try {
+      if (all) {
+        await Bot.aigc.memory.clearAllMemory()
+        await clearPersistentMemory({ scope: "users" })
+        logger.info("管理员清除了全部用户的每日总结与用户画像")
+        return this.reply("已清除全部用户的记忆（每日总结与用户画像）", true)
+      }
+
+      await Bot.aigc.memory.clearMemory(this.e.self_id, this.e.user_id)
+      await clearPersistentMemory({ scope: "user", event: this.e })
+      logger.info(`用户 ${this.e.user_id} 清除了每日总结与用户画像`)
+      return this.reply("已清除你的记忆（每日总结与用户画像）", true)
+    } catch (err) {
+      logger.error(`清除记忆失败: ${err.message}`)
+      return this.reply("清除记忆失败，请稍后重试", true)
+    }
   }
 
   /** 从旧到新补齐每日总结 */

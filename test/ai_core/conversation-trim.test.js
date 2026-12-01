@@ -1,7 +1,9 @@
 import test, { after, beforeEach } from "node:test"
 import assert from "node:assert/strict"
+import Database from "better-sqlite3"
 import memory from "../../lib/ai_core/memory/conversation-history.js"
 import store from "../../lib/ai_core/memory/sqlite-store.js"
+import * as summaryStore from "../../lib/ai_core/memory/summary-store.js"
 import { HISTORY_TURN } from "../../lib/ai_core/memory/persist.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
@@ -230,6 +232,41 @@ test("清理会话时同时清理历史表、上下文表与 token 计数", asyn
   assert.equal(rows.length, 0)
   assert.equal(context.length, 0)
   assert.equal(memory.getSessionTokens("s", "u"), 0)
+})
+
+test("结束会话保留每日总结，清除记忆只删除总结并记录时间点", async () => {
+  const db = new Database(":memory:")
+  summaryStore.ensureSchema(db)
+  const sid = { self_id: "s", user_id: "u" }
+  summaryStore.insertSummary(db, { sid, day: "2026-11-01", summary: "用户喜欢喝奶茶" })
+
+  useRows(2)
+  await memory.clearSession("s", "u")
+  assert.equal(rows.length, 0)
+  assert.ok(summaryStore.getSummary(db, sid, "2026-11-01"), "结束对话不清除已总结的记忆")
+
+  useRows(2)
+  await memory.clearMemory("s", "u", { database: db })
+  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01"), null)
+  assert.equal(rows.length, 2, "清除记忆不删除对话记录")
+  assert.ok(summaryStore.getClearMark(db, sid) > 0, "清除记忆记录时间点，避免旧消息重新生成总结")
+  db.close()
+})
+
+test("清除全部记忆删除所有每日总结但保留对话上下文", async () => {
+  const db = new Database(":memory:")
+  summaryStore.ensureSchema(db)
+  const sid = { self_id: "s", user_id: "u" }
+  summaryStore.insertSummary(db, { sid, day: "2026-11-01", summary: "用户喜欢喝奶茶" })
+
+  useRows(2)
+  context = [{ turn: 0, seq: 0, role: "summary", content: "摘要", payload: "{}" }]
+  await memory.clearAllMemory({ database: db })
+  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01"), null)
+  assert.equal(rows.length, 2, "清除记忆不删除对话记录")
+  assert.equal(context.length, 1, "清除记忆不清除上下文")
+  assert.ok(summaryStore.getClearMark(db, sid) > 0)
+  db.close()
 })
 
 test("30 天清理后历史已空的会话同时清除实际上下文", async () => {

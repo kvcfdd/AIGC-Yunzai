@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { buildPersistentMemoryContext, updatePersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
+import { buildPersistentMemoryContext, clearPersistentMemory, updatePersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
 
 async function setup(t) {
   // 记忆目录固定为 <cwd>/data/aigc/memory；测试切到临时目录隔离
@@ -155,4 +155,24 @@ test("persistent: 照抄注入格式的 '- ' 前缀也能写入和删除", async
   await updatePersistentMemory({ scope: "user", action: "remove", content: "- 喜欢简洁回答", event: userEvent })
   const after = await buildPersistentMemoryContext(userEvent)
   assert.doesNotMatch(after, /喜欢简洁回答/)
+})
+
+test("persistent: 清除用户画像与全部用户画像，群画像和全局记忆保留", async t => {
+  await setup(t)
+  await updatePersistentMemory({ scope: "user", content: "喜欢简洁回答", event: userEvent })
+  await updatePersistentMemory({ scope: "group", content: "群规：不刷屏", event: userEvent })
+  await updatePersistentMemory({ scope: "global", content: "部署在 Windows", event: masterEvent })
+
+  await clearPersistentMemory({ scope: "user", event: userEvent })
+  const partial = await buildPersistentMemoryContext(userEvent)
+  assert.doesNotMatch(partial, /喜欢简洁回答/)
+  assert.match(partial, /群规：不刷屏/)
+  assert.match(partial, /部署在 Windows/)
+
+  await updatePersistentMemory({ scope: "user", content: "喜欢简洁回答", event: userEvent })
+  await clearPersistentMemory({ scope: "users" })
+  const cleared = await buildPersistentMemoryContext(userEvent)
+  assert.doesNotMatch(cleared, /喜欢简洁回答/)
+  assert.match(cleared, /群规：不刷屏/, "群画像不受用户记忆清除影响")
+  assert.match(cleared, /部署在 Windows/, "全局记忆不受用户记忆清除影响")
 })

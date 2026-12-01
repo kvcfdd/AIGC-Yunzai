@@ -230,3 +230,38 @@ test("memory daily: 从旧到新逐天总结，过短记录跳过", async () => 
   db.close()
   emptyDb.close()
 })
+
+test("memory daily: 清除记忆后只总结清除时间之后的消息", async () => {
+  const db = new Database(":memory:")
+  initSchema(db)
+  summaryStore.ensureSchema(db)
+  const store = new ConversationStore()
+  store._db = db
+  const sid = { self_id: "9", user_id: "1" }
+  const oldAt = new Date(2026, 10, 7, 12, 0).getTime()
+  const clearedAt = new Date(2026, 10, 7, 13, 0).getTime()
+  const now = new Date(2026, 10, 8, 0, 5).getTime()
+  db.prepare("INSERT INTO aigc_message (self_id, user_id, turn, role, content, created_at, payload) VALUES ('9', '1', 1, 'user', ?, ?, ?)").run("这是一段足够长的用户发言，用来触发每日总结流程，内容需要明显超过五十个字符才能生成记忆，所以这里再多写一些具体细节和安排。", oldAt, JSON.stringify({ chat_type: "私聊" }))
+  await summaryStore.clearUserMemory(sid, { database: db, now: clearedAt })
+
+  const config = {
+    aigc: {
+      model_config: "main",
+      adapter: "gemini",
+      models: [{ name: "main", model: "m", base_url: "https://x", api_keys: "k" }],
+      embeddings: { enable: false },
+      memory: { enable: true },
+    },
+  }
+  let calls = 0
+  const res = await summarizeDaily({ config, provider: { chat: async () => (calls++, { content: "不该生成" }) }, now, database: db, messageStore: store })
+  assert.equal(res.summaries, 0)
+  assert.equal(calls, 0, "清除时间之前的消息不进入总结")
+
+  // 清除之后的新消息仍会正常总结
+  db.prepare("INSERT INTO aigc_message (self_id, user_id, turn, role, content, created_at, payload) VALUES ('9', '1', 2, 'user', ?, ?, ?)").run("清除记忆之后的新发言同样足够长，用来确认新的对话仍会正常进入每日总结流程，而不是被清除时间点永久跳过。", clearedAt + 3600000, JSON.stringify({ chat_type: "私聊" }))
+  const after = await summarizeDaily({ config, provider: { chat: async () => (calls++, { content: "新的记忆" }) }, now, database: db, messageStore: store })
+  assert.equal(after.summaries, 1)
+  assert.equal(calls, 1)
+  db.close()
+})
