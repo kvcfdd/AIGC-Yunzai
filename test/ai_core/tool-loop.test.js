@@ -628,6 +628,98 @@ test("runToolLoop: 轮末压缩按 1/10（至少 3 轮）保留最近轮次并�
   )
 })
 
+test("runToolLoop: 轮次达到上限时轮末压缩，即使 token 未超阈值也保留最近 10 轮", async () => {
+  const calls = []
+  const saved = []
+  const provider = {
+    async chat(messages, opts) {
+      calls.push({ messages, opts })
+      if (!opts?.tools) return { content: "历史摘要" }
+      return { content: "done", usage: { prompt_tokens: 100 } }
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const svc = services(provider, tools)
+  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.memory = {
+    saveContextHistory: async (_s, _u, messages, summary) => {
+      saved.push({ messages, summary })
+      return true
+    },
+    setSessionTokens: () => {},
+  }
+  const history = Array.from({ length: 29 }, (_, i) => ({ role: "user", content: `第${i + 1}轮`, [HISTORY_TURN]: i + 1 }))
+
+  const r = await runToolLoop({
+    ...base,
+    provider,
+    tools,
+    toolServices: svc,
+    history,
+    maxRounds: 2,
+    modelConfig: { ...base.modelConfig, context_window: 1000000, max_output_tokens: 1000 },
+    contextCompaction: { isMaster: false },
+  })
+
+  assert.equal(r.type, "text")
+  assert.equal(calls.length, 1, "token 远低于阈值，请求前不压缩")
+  assert.equal(saved.length, 0)
+
+  await r.deferredCompact()
+
+  assert.equal(saved.length, 1, "历史 29 轮加本轮达到 30 轮，轮末触发压缩")
+  assert.equal(saved[0].summary, "历史摘要")
+  const contents = saved[0].messages.map(m => m.content)
+  assert.equal(contents.length, 11, "保留最近 9 轮历史加本轮 2 条消息")
+  assert.equal(contents[0], "第21轮")
+  assert.equal(contents[8], "第29轮")
+  assert.ok(!contents.includes("第20轮"), "更早轮次已归档")
+})
+
+test("runToolLoop: 历史轮数达到上限时请求前压缩，保留最近 10 轮", async () => {
+  const calls = []
+  const saved = []
+  const provider = {
+    async chat(messages, opts) {
+      calls.push({ messages, opts })
+      if (!opts?.tools) return { content: "历史摘要" }
+      return { content: "done", usage: { prompt_tokens: 100 } }
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const svc = services(provider, tools)
+  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.memory = {
+    saveContextHistory: async (_s, _u, messages, summary) => {
+      saved.push({ messages, summary })
+      return true
+    },
+    setSessionTokens: () => {},
+  }
+  const history = Array.from({ length: 30 }, (_, i) => ({ role: "user", content: `第${i + 1}轮`, [HISTORY_TURN]: i + 1 }))
+
+  const r = await runToolLoop({
+    ...base,
+    provider,
+    tools,
+    toolServices: svc,
+    history,
+    maxRounds: 2,
+    modelConfig: { ...base.modelConfig, context_window: 1000000, max_output_tokens: 1000 },
+    contextCompaction: { isMaster: false },
+  })
+
+  assert.equal(r.type, "text")
+  assert.equal(saved.length, 1, "请求前按轮次上限压缩并落盘")
+  assert.equal(saved[0].summary, "历史摘要")
+  assert.equal(saved[0].messages.length, 9, "保留最近 9 轮历史，本轮随后由落盘追加")
+  assert.equal(saved[0].messages[0].content, "第22轮")
+  const mainCall = calls.find(c => c.opts?.tools)
+  const kept = mainCall.messages.filter(m => m.role === "user" && String(m.content).includes("轮"))
+  assert.equal(kept.length, 9, "本轮请求只携带最近 9 轮历史加当前输入")
+  assert.ok(!mainCall.messages.some(m => String(m.content).includes("第21轮")), "更早轮次已归档")
+})
+
 test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
   const calls = []
   const saved = []
