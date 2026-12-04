@@ -169,7 +169,7 @@ test("responses: 动图帧数组带同一张动图说明", () => {
   const frames = markAnimatedFrames(["data:image/webp;base64,AAA", "data:image/webp;base64,BBB"])
   const out = convertMessages([{ role: "user", content: "x", images: [frames] }])
   const parts = out.input[0].content
-  assert.ok(parts.some(p => p.type === "input_text" && p.text.includes("不是 2 张独立图片")))
+  assert.ok(parts.some(p => p.type === "input_text" && p.text === "[动图抽帧] 另附 2 帧画面，按时间顺序排列，均属于同一张动图。"))
   assert.equal(parts.filter(p => p.type === "input_image").length, 2)
 })
 

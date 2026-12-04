@@ -85,10 +85,22 @@ const state = await call("GET", "/api/state")
 const names = state.body.configs.map(item => item.name)
 console.log("configs:", names.join(" | "))
 check(state.status === 200 && names.includes("core:aigc"), "core config listed")
-check(state.body.configs.some(item => item.name === "root:foo" && item.group === "plugin"), "root plugin config detected")
-check(state.body.configs.some(item => item.name === "plugin:foo-plugin:foo" && item.hasDefault), "plugin dir config detected")
-check(state.body.configs.some(item => item.name === "data:foo-plugin:bilibili/config" && item.hasDefault), "plugin data config detected")
-check(state.body.configs.some(item => item.name === "special:miao-help" && item.special === "miao-help"), "miao help entry detected")
+check(
+  state.body.configs.some(item => item.name === "root:foo" && item.group === "plugin"),
+  "root plugin config detected",
+)
+check(
+  state.body.configs.some(item => item.name === "plugin:foo-plugin:foo" && item.hasDefault),
+  "plugin dir config detected",
+)
+check(
+  state.body.configs.some(item => item.name === "data:foo-plugin:bilibili/config" && item.hasDefault),
+  "plugin data config detected",
+)
+check(
+  state.body.configs.some(item => item.name === "special:miao-help" && item.special === "miao-help"),
+  "miao help entry detected",
+)
 const help = await call("GET", "/api/config?name=" + encodeURIComponent("special:miao-help"))
 check(help.status === 200 && help.body.config.effective.helpCfg.title === "喵喵帮助", "miao help loaded")
 const helpSaved = await call("PUT", "/api/config", { name: "special:miao-help", patch: { helpCfg: { title: "测试帮助" }, helpList: [{ group: "测试分组", list: [{ icon: 2, title: "#新命令", desc: "新说明" }] }] } })
@@ -118,6 +130,19 @@ check(saved.status === 200 && saved.body.config.effective.proactive_group_chat.k
 const aigcText = fs.readFileSync(path.join(dir, "config/config/aigc.yaml"), "utf8")
 check(aigcText.includes("TempBot"), "core config written")
 check(aigcText.includes("# AIGC 开关"), "core comments preserved")
+
+// 模拟升级安装：用户配置早于新配置块生成，保存部分字段时不能丢掉整段默认值
+const legacyText = aigcText.replace(/# 语音转写 \(STT\)\ntranscription:\n(?:  .*\n|    .*\n)*\n?/, "")
+fs.writeFileSync(path.join(dir, "config/config/aigc.yaml"), legacyText)
+check(!legacyText.includes("transcription:"), "legacy config without transcription prepared")
+const legacySaved = await call("PUT", "/api/config", { name: "core:aigc", patch: { transcription: { models: [{ name: "openai", base_url: "http://127.0.0.1:1/v1", api_keys: "test" }] } } })
+check(legacySaved.status === 200 && legacySaved.body.config.effective.transcription.model_config === "deepseek", "legacy config keeps default transcription model_config")
+const legacyFile = fs.readFileSync(path.join(dir, "config/config/aigc.yaml"), "utf8")
+check(legacyFile.includes("model_config: deepseek"), "missing transcription section is seeded from defaults")
+const clearedSaved = await call("PUT", "/api/config", { name: "core:aigc", patch: { transcription: { model_config: "" } } })
+check(clearedSaved.status === 200 && Array.isArray(clearedSaved.body.config.effective.transcription.models) && clearedSaved.body.config.effective.transcription.models.length === 1, "emptying model_config keeps models list")
+const emptyModels = await call("PUT", "/api/config", { name: "core:aigc", patch: { transcription: { models: [] } } })
+check(emptyModels.status === 200 && emptyModels.body.config.types["transcription.models"]?.itemType === "object", "empty transcription models keeps object array editor")
 
 const badKey = await call("PUT", "/api/config", { name: "core:aigc", patch: { not_a_key: true } })
 check(badKey.status === 400, "unknown key rejected")

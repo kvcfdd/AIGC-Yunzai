@@ -193,7 +193,7 @@ test("gemini: 动图帧数组按同一张动图提示", () => {
   const frames = markAnimatedFrames(["data:image/webp;base64,AAA", "data:image/webp;base64,BBB"])
   const { input } = convertToInteractions([{ role: "user", content: "x", images: [frames] }])
   const texts = input[0].content.filter(c => c.type === "text").map(c => c.text)
-  assert.ok(texts.some(t => t.includes("不是 2 张独立图片")))
+  assert.ok(texts.some(t => t === "[动图抽帧] 另附 2 帧画面，按时间顺序排列，均属于同一张动图。"))
   assert.deepEqual(
     texts.filter(t => t.startsWith("[动图 第")),
     ["[动图 第 1/2 帧]", "[动图 第 2/2 帧]"],

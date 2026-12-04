@@ -582,7 +582,7 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 - 文档落盘，只把路径交给模型；
 - 失败位置保留占位符，不阻塞整轮。
 
-如果主模型不支持某类媒体，`multimodal` 配置可指定一个识别模型，把媒体转成文本后再交给主模型。
+如果主模型不支持某类媒体，`multimodal` 配置可指定一个识别模型，把媒体转成文本后再交给主模型。视频在未开启原生视频但开启原生图像时，先抽帧并提取内嵌字幕交给主模型；无字幕或图像能力不可用时改用识别模型总结整个视频。音频在未开启原生音频时，先由 `transcription` 配置的转写模型转成文本；转写失败或为空时再交给多模态识别模型，仍不可用则保留占位。
 
 ### 9.13 输出与 TTS
 
@@ -713,6 +713,7 @@ node-schedule → schedule 任务 → injectMessage
 | 新增插件工具 | `plugins/<plugin>/agent/tools/*.js` + `agent/plugin.yaml` | `plugin.yaml` 必需；至少一个工具成功注册，否则插件跳过；技能可选；工具始终渐进式加载 |
 | 新增技能 | `skills/<name>/SKILL.md` 或 `data/skills/` | 遵循 frontmatter 规范；用户技能覆盖内置/插件 |
 | 新增 TTS 服务商 | `lib/ai_core/output/tts/providers/` | 实现 `defaults` / `ready` / `tts`，注册到 provider 表 |
+| 新增语音转写服务商 | `lib/ai_core/transcription/providers/` | 实现 `defaults` / `transcribe`，按需声明 `requiresKey`，注册到 provider 表；配置在 `aigc.transcription.models`，name 即服务商标识 |
 | 新增 MCP Server | `aigc.yaml` 的 `mcp.servers` | 支持 stdio / http / sse；工具自动注册 |
 | 新增知识库文档解析 | `lib/ai_core/knowledge/parse.js` | 输出统一文本/Markdown/MIME |
 | 新增 WebUI 核心配置 | `lib/webui/core-configs.js` + store | 增加 schema、类型、校验与展示信息 |
