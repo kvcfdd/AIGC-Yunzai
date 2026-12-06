@@ -11,6 +11,7 @@ import openai from "../../lib/ai_core/output/tts/providers/openai.js"
 import deepseek from "../../lib/ai_core/output/tts/providers/deepseek.js"
 import gemini from "../../lib/ai_core/output/tts/providers/gemini.js"
 import minimax from "../../lib/ai_core/output/tts/providers/minimax.js"
+import volcengine from "../../lib/ai_core/output/tts/providers/volcengine.js"
 import azure, { buildSsml } from "../../lib/ai_core/output/tts/providers/azure.js"
 
 function withFetch(mock, fn) {
@@ -243,6 +244,37 @@ test("tts: MiniMax 十六进制音频落盘", async () => {
   )
   try {
     assert.equal((await readAndRemove(file)).toString(), "mini")
+  } finally {
+    await fs.rm(file, { force: true })
+  }
+})
+
+test("tts: 火山方舟 3.0 JSONL 音频拼接", async () => {
+  const calls = []
+  const lines = [
+    { event: "ready", session_id: "s" },
+    { event: "audio", audio: Buffer.from("volc-").toString("base64") },
+    { event: "audio", audio: Buffer.from("tts").toString("base64") },
+    { event: "final", is_final: true, reason: "TTS_STREAM_FINAL_REASON_CLOSED" },
+  ]
+    .map(item => JSON.stringify(item))
+    .join("\n")
+  const file = await withFetch(
+    async (url, init) => {
+      calls.push({ url: String(url), init })
+      return new Response(lines, { status: 200 })
+    },
+    () => volcengine.tts("你好", { ...volcengine.defaults, api_key: "k", voice_id: "multi_female_tuanzi_v3_uranus_bigtts" }),
+  )
+  try {
+    assert.match(calls[0].url, /\/api\/v3\/text-to-speech\/multi_female_tuanzi_v3_uranus_bigtts\/streaming$/)
+    assert.equal(calls[0].init.headers["X-Api-Key"], "k")
+    const body = JSON.parse(calls[0].init.body)
+    assert.equal(body.text, "你好")
+    assert.equal(body.model_id, "doubao-seed-tts-3.0")
+    assert.deepEqual(body.output_format, { format: "mp3" })
+    assert.equal(body.voice_settings, undefined, "音色参数使用服务端默认")
+    assert.equal((await readAndRemove(file)).toString(), "volc-tts")
   } finally {
     await fs.rm(file, { force: true })
   }

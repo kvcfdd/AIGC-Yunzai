@@ -96,7 +96,7 @@ test("system prompt: 语音白名单外提示语音不可用", async () => {
   const builder = new SystemPromptBuilder({ event: groupEvent, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
   const runtime = await builder.buildRuntimeContext(false, {})
   assert.match(runtime, /<voice_policy available="false">/)
-  assert.match(runtime, /语音不可用/)
+  assert.match(runtime, /语音回复 `<voice>` 不可用/)
 
   const allowedBuilder = new SystemPromptBuilder({ event: { ...groupEvent, group_id: "123" }, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
   assert.doesNotMatch(await allowedBuilder.buildRuntimeContext(false, {}), /<voice_policy/)
