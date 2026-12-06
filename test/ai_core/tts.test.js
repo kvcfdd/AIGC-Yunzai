@@ -14,6 +14,8 @@ import minimax from "../../lib/ai_core/output/tts/providers/minimax.js"
 import volcengine from "../../lib/ai_core/output/tts/providers/volcengine.js"
 import azure, { buildSsml } from "../../lib/ai_core/output/tts/providers/azure.js"
 
+globalThis.logger = { error() {} }
+
 function withFetch(mock, fn) {
   const original = globalThis.fetch
   globalThis.fetch = mock
@@ -83,6 +85,23 @@ test("tts: 非白名单语音只去标签不转换", async () => {
   assert.deepEqual(parts, [{ type: "text", text: "文字语音末尾" }])
   await sender.sendParts(parts)
   assert.deepEqual(replies, [{ msg: "文字语音末尾", quote: false }], "私聊不引用")
+})
+
+test("tts: 语音转换失败降级文本移除情绪标签", async () => {
+  const replies = []
+  const config = { aigc: { voice: { model_config: "wusound", models: [{ name: "wusound", api_key: "k", voice_id: "v" }] } } }
+  const sender = createReplySender({
+    event: { isGroup: false, user_id: "1", reply: async () => {} },
+    reply: async (msg, quote) => replies.push({ msg, quote }),
+    config,
+  })
+  const parts = sender.parseReplyParts("<voice>{{害羞}}其实我超想你的！</voice>")
+  assert.deepEqual(parts, [{ type: "voice", text: "{{害羞}}其实我超想你的！" }])
+  await withFetch(
+    async () => new Response("fail", { status: 500 }),
+    () => sender.sendParts(parts),
+  )
+  assert.deepEqual(replies, [{ msg: "其实我超想你的！", quote: false }])
 })
 
 test("tts: WAV 头", () => {

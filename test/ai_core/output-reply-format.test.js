@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { parseReplyParts, sanitizeVoiceText, stripReplyTags, toMessageSegments, stripQuotePrefix } from "../../lib/ai_core/output/reply-format.js"
+import { parseReplyParts, sanitizeVoiceText, stripReplyTags, stripVoiceEmotionTags, toMessageSegments, stripQuotePrefix } from "../../lib/ai_core/output/reply-format.js"
 
 globalThis.segment = { at: qq => ({ type: "at", qq }) }
 globalThis.Bot = { gml: new Map() }
@@ -46,6 +46,14 @@ test("output: 语音一次只发一条", () => {
 test("output: 语音不可用时只去标签按文本发送", () => {
   assert.deepEqual(parseReplyParts("文字<voice>语音</voice>末尾", { allowVoice: false }), [{ type: "text", text: "文字语音末尾" }])
   assert.deepEqual(parseReplyParts("<voice>一</voice><voice>二</voice>", { allowVoice: false }), [{ type: "text", text: "一二" }])
+})
+
+test("output: 语音降级文本移除情绪标签", () => {
+  assert.equal(stripVoiceEmotionTags("{{靠近耳边，压低声音}}跟你说个事……{{害羞又开心}}其实我超想你的！"), "跟你说个事……其实我超想你的！")
+  assert.deepEqual(parseReplyParts("<voice>{{靠近耳边，压低声音}}跟你说个事……{{害羞又开心}}其实我超想你的！</voice>", { allowVoice: false }), [{ type: "text", text: "跟你说个事……其实我超想你的！" }])
+  assert.deepEqual(parseReplyParts("纯文本{{保留}}<voice>{{害羞}}语音</voice>", { allowVoice: false }), [{ type: "text", text: "纯文本{{保留}}语音" }], "语音块外的情绪标签不动")
+  assert.deepEqual(parseReplyParts("纯文本{{保留}}"), [{ type: "text", text: "纯文本{{保留}}" }], "纯文本回复不动")
+  assert.deepEqual(parseReplyParts("<voice>{{害羞}}你好</voice>"), [{ type: "voice", text: "{{害羞}}你好" }], "语音可用时保留情绪标签")
 })
 
 test("output: 不再兼容旧版 <reply> 包裹", () => {
