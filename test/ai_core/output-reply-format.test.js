@@ -43,6 +43,11 @@ test("output: 语音一次只发一条", () => {
   assert.deepEqual(parseReplyParts("<voice>一</voice>文字<voice>二</voice>"), [{ type: "voice", text: "一" }])
 })
 
+test("output: 语音不可用时只去标签按文本发送", () => {
+  assert.deepEqual(parseReplyParts("文字<voice>语音</voice>末尾", { allowVoice: false }), [{ type: "text", text: "文字语音末尾" }])
+  assert.deepEqual(parseReplyParts("<voice>一</voice><voice>二</voice>", { allowVoice: false }), [{ type: "text", text: "一二" }])
+})
+
 test("output: 不再兼容旧版 <reply> 包裹", () => {
   assert.deepEqual(parseReplyParts("<reply>一</reply><reply>二</reply>"), [{ type: "text", text: "一二" }])
 })

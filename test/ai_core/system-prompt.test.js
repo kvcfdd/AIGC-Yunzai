@@ -90,6 +90,21 @@ test("system prompt: 非 bot_owner 权限提示不含插件工具", async () => 
   assert.doesNotMatch(runtime, /demo_tool/)
 })
 
+test("system prompt: 语音白名单外提示语音不可用", async () => {
+  const config = { aigc: { system_prompt: "persona", voice: { group_whitelist: ["123"] } } }
+  const groupEvent = { ...event, isGroup: true, group_id: "456" }
+  const builder = new SystemPromptBuilder({ event: groupEvent, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+  const runtime = await builder.buildRuntimeContext(false, {})
+  assert.match(runtime, /<voice_policy available="false">/)
+  assert.match(runtime, /语音不可用/)
+
+  const allowedBuilder = new SystemPromptBuilder({ event: { ...groupEvent, group_id: "123" }, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+  assert.doesNotMatch(await allowedBuilder.buildRuntimeContext(false, {}), /<voice_policy/)
+
+  const openBuilder = new SystemPromptBuilder({ event: groupEvent, skills: { list: async () => [] }, tools: { catalog: () => [] }, config: { aigc: { system_prompt: "persona" } } })
+  assert.doesNotMatch(await openBuilder.buildRuntimeContext(false, {}), /<voice_policy/, "未配置白名单时所有人可用")
+})
+
 test("system prompt: 有工具时包含 capability_protocol", async () => {
   const builder = new SystemPromptBuilder({
     event,

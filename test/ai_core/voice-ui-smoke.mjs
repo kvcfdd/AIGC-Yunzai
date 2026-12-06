@@ -28,7 +28,7 @@ app.use(express.json())
 registerWebUI({
   express: app,
   stat: { online: 1 },
-  bots: { "123456": { uin: "123456", nickname: "TestBot", info: { nickname: "TestBot" }, adapter: { id: "QQ", name: "OneBotv11" }, gl: new Map(), avatar: "" } },
+  bots: { 123456: { uin: "123456", nickname: "TestBot", info: { nickname: "TestBot" }, adapter: { id: "QQ", name: "OneBotv11" }, gl: new Map([["123456", { group_id: 123456, group_name: "测试群" }]]), avatar: "" } },
   package: { version: "test" },
   url: "http://localhost:2536",
 })
@@ -55,6 +55,17 @@ if (!configBox || !modelsBox || configBox.y > modelsBox.y) throw new Error("mode
 
 const entries = await page.locator('details.array-item[data-array-path="voice.models"]').count()
 if (entries < 1) throw new Error("voice models not rendered")
+const enhanceFields = await page.locator('[data-array-path="voice.models"] [data-item-path="enhance"]').count()
+if (!enhanceFields) throw new Error("wusound enhance switch missing")
+const presetField = page.locator('[data-array-path="voice.models"] [data-item-path="preset"]')
+if ((await presetField.evaluate(el => el.tagName)) !== "SELECT") throw new Error("wusound preset should be a select")
+const presetOptions = await presetField.locator("option").evaluateAll(options => options.map(option => option.value))
+if (!presetOptions.includes("balance") || !presetOptions.includes("creative")) throw new Error(`wusound preset options missing: ${presetOptions}`)
+await page.waitForSelector('[data-field="voice.group_whitelist"] [data-multi-option]', { timeout: 10000 })
+const groupOption = await page.locator('[data-field="voice.group_whitelist"] [data-multi-option][data-multi-value="123456"]').count()
+if (!groupOption) throw new Error("voice group whitelist should list online groups")
+const manualInput = await page.locator('[data-field="voice.group_whitelist"] [data-multi-input]').count()
+if (!manualInput) throw new Error("voice group whitelist should use the standard multi-select")
 const apiFields = await page.locator('[data-array-path="voice.models"] [data-item-path="api"]').count()
 if (apiFields) throw new Error("api template should not render as a config field")
 
@@ -66,7 +77,7 @@ await page.locator('#dialog [data-choice="openai"]').click()
 const opened = page.locator('details.array-item[data-array-path="voice.models"][open]').last()
 await opened.waitFor({ timeout: 10000 })
 const apiField = await opened.locator('[data-item-path="api"]').count()
-const hint = await opened.locator('.array-item-hint').textContent()
+const hint = await opened.locator(".array-item-hint").textContent()
 const nameInput = opened.locator('[data-item-path="name"]')
 const nameReadonly = await nameInput.evaluate(el => el.readOnly)
 const nameValue = await nameInput.inputValue()

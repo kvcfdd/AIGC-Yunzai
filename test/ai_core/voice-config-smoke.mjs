@@ -32,15 +32,13 @@ const { getConfig, saveConfig, getRaw } = await import("../../lib/webui/store.js
 
 // 1. 读取默认配置
 let config = await getConfig("core:aigc")
-assert.deepEqual(Object.keys(config.effective.voice), ["model_config", "models"])
-assert.equal(config.effective.voice.models[0].api, "wusound")
+assert.deepEqual(Object.keys(config.effective.voice), ["model_config", "group_whitelist", "qq_whitelist", "models"])
+assert.equal(config.effective.voice.models[0].name, "wusound")
 assert.deepEqual(config.choices["voice.model_config"], ["wusound"])
 assert.equal(config.types["voice.models"].itemType, "object")
 
 // 2. 保存语音模型
-const models = [
-  { name: "my-tts", api: "openai", proxy: false, api_key: "test-key", base_url: "https://api.openai.com/v1", model: "tts-1", voice: "alloy", response_format: "wav", speed: 1, timeout_ms: 20000, headers: {} },
-]
+const models = [{ name: "my-tts", api: "openai", proxy: false, api_key: "test-key", base_url: "https://api.openai.com/v1", model: "tts-1", voice: "alloy", response_format: "wav", speed: 1, timeout_ms: 20000, headers: {} }]
 await saveConfig("core:aigc", { voice: { models, model_config: "my-tts" } })
 const raw = YAML.parse(getRaw("core:aigc").content)
 assert.equal(raw.voice.models[0].api, "openai")
@@ -55,7 +53,7 @@ assert.deepEqual(config.choices["voice.model_config"], ["my-tts"])
 
 // 4. 多 Key 解析
 const { resolveVoiceConfig } = await import("../../lib/ai_core/output/tts/index.js")
-const resolved = resolveVoiceConfig({ model_config: "multi", models: [{ name: "multi", api: "openai", api_keys: "k1, k2; k1" }] })
+const resolved = resolveVoiceConfig({ model_config: "openai", models: [{ name: "openai", api_keys: "k1, k2; k1" }] })
 assert.deepEqual(resolved.keys, ["k1", "k2"])
 assert.equal(resolved.opts.api_key, "k1")
 

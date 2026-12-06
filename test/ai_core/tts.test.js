@@ -2,6 +2,8 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs/promises"
 import { resolveVoiceConfig, voiceModels, available, synthesize } from "../../lib/ai_core/output/tts/index.js"
+import { allowed } from "../../lib/ai_core/output/voice.js"
+import { createReplySender } from "../../lib/ai_core/output/reply-sender.js"
 import { encode } from "../../lib/ai_core/output/tts/msgpack.js"
 import { wavFromPcm } from "../../lib/ai_core/output/tts/util.js"
 import wusound from "../../lib/ai_core/output/tts/providers/wusound.js"
@@ -55,6 +57,33 @@ test("tts: 配置解析与可用性", () => {
   assert.equal(available({ aigc: { voice: { models: [] } } }), false)
 })
 
+test("tts: 语音白名单", () => {
+  const config = { aigc: { voice: { group_whitelist: [123], qq_whitelist: [456] } } }
+  assert.equal(allowed({ isGroup: true, group_id: 123, user_id: 999 }, config), true, "群在白名单")
+  assert.equal(allowed({ isGroup: false, user_id: 456 }, config), true, "私聊用户在白名单")
+  assert.equal(allowed({ isGroup: true, group_id: 789, user_id: 456 }, config), true, "群内用户在用户白名单")
+  assert.equal(allowed({ isGroup: true, group_id: 789, user_id: 999 }, config), false)
+  assert.equal(allowed({ isGroup: false, user_id: 999 }, config), false)
+
+  assert.equal(allowed({ isGroup: true, group_id: 789, user_id: 999 }, { aigc: { voice: {} } }), true, "未配置白名单时所有人可用")
+  assert.equal(allowed({ isGroup: false, user_id: 999 }, { aigc: { voice: { group_whitelist: [123] } } }), false, "只配置群白名单时私聊不再默认放行")
+  assert.equal(allowed({ isGroup: true, group_id: 789, user_id: 999 }, { aigc: { voice: { group_whitelist: [123] } } }), false, "只配置群白名单时未命中的群不可用")
+})
+
+test("tts: 非白名单语音只去标签不转换", async () => {
+  const replies = []
+  const config = { aigc: { voice: { model_config: "wusound", models: [{ name: "wusound", api_key: "k", voice_id: "v" }], qq_whitelist: ["999"] } } }
+  const sender = createReplySender({
+    event: { isGroup: false, user_id: "1", reply: async () => {} },
+    reply: async (msg, quote) => replies.push({ msg, quote }),
+    config,
+  })
+  const parts = sender.parseReplyParts("文字<voice>语音</voice>末尾")
+  assert.deepEqual(parts, [{ type: "text", text: "文字语音末尾" }])
+  await sender.sendParts(parts)
+  assert.deepEqual(replies, [{ msg: "文字语音末尾", quote: false }], "私聊不引用")
+})
+
 test("tts: WAV 头", () => {
   const pcm = Buffer.alloc(8, 1)
   const wav = wavFromPcm(pcm)
@@ -76,18 +105,76 @@ test("tts: msgpack 编码基础类型", () => {
   assert.equal(encode([1, 2]).toString("hex"), "920102")
 })
 
-test("tts: 悟声返回音频 URL", async () => {
+test("tts: 悟声 GET 生成音频并落盘", async () => {
   const calls = []
-  const result = await withFetch(
+  const file = await withFetch(
     async (url, init) => {
       calls.push({ url: String(url), init })
-      return new Response(JSON.stringify({ data: { audio: "https://audio.test/a.mp3" } }), { status: 200 })
+      return new Response(Buffer.from("mp3-bytes"), { status: 200 })
     },
     () => wusound.tts("你好", { ...wusound.defaults, api_key: "k", voice_id: "v" }),
   )
-  assert.equal(result, "https://audio.test/a.mp3")
-  assert.match(calls[0].url, /\/api\/tts\/simple-generate$/)
-  assert.equal(JSON.parse(calls[0].init.body).voiceId, "v")
+  try {
+    const url = new URL(calls[0].url)
+    assert.equal(url.pathname, "/api/generations/audio.mp3")
+    assert.equal(url.searchParams.get("voiceId"), "v")
+    assert.equal(url.searchParams.get("text"), "你好")
+    assert.equal(url.searchParams.get("model"), "v4.0", "固定使用 V4.0")
+    assert.equal(url.searchParams.get("promptId"), null, "风格使用服务端默认")
+    assert.equal(url.searchParams.get("language"), null, "语言使用服务端默认")
+    assert.equal(url.searchParams.get("preset"), "balance", "默认均衡预设")
+    assert.equal(url.searchParams.get("reference_mode"), null, "克隆模式使用服务端默认")
+    assert.equal(calls[0].init.method, "GET")
+    assert.equal(calls[0].init.headers.Authorization, "Bearer k")
+    assert.equal((await readAndRemove(file)).toString(), "mp3-bytes")
+  } finally {
+    await fs.rm(file, { force: true })
+  }
+})
+
+test("tts: 悟声智能增强后生成", async () => {
+  const calls = []
+  const file = await withFetch(
+    async (url, init) => {
+      calls.push({ url: String(url), init })
+      if (String(url).includes("/api/tts/enhance")) return new Response(JSON.stringify({ status: 200, data: { text: "{{开心}}你好", added: 1 } }), { status: 200 })
+      return new Response(Buffer.from("enhanced-mp3"), { status: 200 })
+    },
+    () => wusound.tts("你好", { ...wusound.defaults, api_key: "k", voice_id: "v", enhance: true }),
+  )
+  try {
+    assert.equal(calls.length, 2)
+    assert.match(calls[0].url, /\/api\/tts\/enhance$/)
+    const body = JSON.parse(calls[0].init.body)
+    assert.equal(body.text, "你好")
+    assert.equal(body.stream, false)
+    assert.equal(body.language, undefined, "未配置增强标签语言时不传")
+    const url = new URL(calls[1].url)
+    assert.equal(url.searchParams.get("text"), "{{开心}}你好")
+    assert.equal(url.searchParams.get("model"), "v4.0", "智能增强强制使用 V4.0")
+    assert.equal((await readAndRemove(file)).toString(), "enhanced-mp3")
+  } finally {
+    await fs.rm(file, { force: true })
+  }
+})
+
+test("tts: 悟声智能增强失败回退原文", async () => {
+  const calls = []
+  const file = await withFetch(
+    async (url, init) => {
+      calls.push({ url: String(url), init })
+      if (String(url).includes("/api/tts/enhance")) return new Response("enhance failed", { status: 500 })
+      return new Response(Buffer.from("plain-mp3"), { status: 200 })
+    },
+    () => wusound.tts("你好", { ...wusound.defaults, api_key: "k", voice_id: "v", enhance: true }),
+  )
+  try {
+    assert.equal(calls.length, 2)
+    assert.equal(new URL(calls[1].url).searchParams.get("text"), "你好")
+    assert.equal((await readAndRemove(file)).toString(), "plain-mp3")
+  } finally {
+    await fs.rm(file, { force: true })
+  }
 })
 
 test("tts: OpenAI 字节落盘", async () => {
