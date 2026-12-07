@@ -81,10 +81,10 @@ test("skills: 技能列表按来源排序并使用 XML 条目", async () => {
   ]
   const block = skillsListBlock(list)
   assert.match(block, /<skill name="builtin-skill">内置 &lt;技能&gt; &amp; 说明<\/skill>/)
-  assert.match(block, /<skill name="plugin-skill">插件技能<\/skill>/)
+  assert.match(block, /<skill name="plugin-skill" plugin="demo">插件技能<\/skill>/)
   assert.match(block, /<skill name="user-skill">用户技能<\/skill>/)
-  assert.ok(block.indexOf('name="builtin-skill"') < block.indexOf('name="plugin-skill"'))
-  assert.ok(block.indexOf('name="plugin-skill"') < block.indexOf('name="user-skill"'))
+  assert.ok(block.indexOf('name="builtin-skill"') < block.indexOf('name="user-skill"'))
+  assert.ok(block.indexOf('name="user-skill"') < block.indexOf('name="plugin-skill"'))
 })
 
 test("skills: 内置 skills 目录包含作者技能", async () => {

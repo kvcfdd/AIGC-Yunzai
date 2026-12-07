@@ -24,6 +24,8 @@ export class AigcFallback extends plugin {
         { reg: /^[\s\S]+$/, fnc: "aigcChat", log: false },
       ],
     })
+    // AI 工具执行插件命令时跳过 AIGC 兜底，避免递归
+    this.agentToolExcluded = true
   }
 
   /** 启动后补跑一次总结 */

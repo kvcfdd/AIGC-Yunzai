@@ -12,6 +12,8 @@ Bot.adapter.push(
     ws = null
     status = 0
     reconnect = null
+    /** 待捕获回包：msg_id → 捕获项 */
+    pendingResponses = new Map()
 
     getCfg() {
       return cfg.gsuid || {}
@@ -213,7 +215,7 @@ Bot.adapter.push(
       return {
         bot_id: this.getCfg().bot_id,
         bot_self_id: String(e.self_id),
-        msg_id: String(e.message_id || ""),
+        msg_id: String(e._gsuid_msg_id || e.message_id || ""),
         user_id: String(e.user_id),
         user_pm: this.getPm(e),
         content,
@@ -314,8 +316,63 @@ Bot.adapter.push(
       } catch {}
     }
 
+    /** 等待一条已上报消息的回包；core 会把上报 msg_id 带到 MessageSend */
+    waitForResponse(msgId, { timeoutMs = 10_000, idleMs = 1200 } = {}) {
+      const key = String(msgId || "")
+      if (!key) return Promise.resolve({ texts: [], images: [], responded: false })
+
+      return new Promise(resolve => {
+        const entry = { texts: [], images: [], responded: false, idleMs, timer: null, idleTimer: null, finish: null }
+        entry.finish = () => {
+          clearTimeout(entry.timer)
+          clearTimeout(entry.idleTimer)
+          this.pendingResponses.delete(key)
+          resolve({ texts: entry.texts, images: entry.images, responded: entry.responded })
+        }
+        entry.timer = setTimeout(entry.finish, timeoutMs)
+        this.pendingResponses.set(key, entry)
+      })
+    }
+
+    /** 结束一条回包的等待；已捕获的内容保留在 waitForResponse 的返回值里 */
+    finishResponse(msgId) {
+      this.pendingResponses.get(String(msgId || ""))?.finish?.()
+    }
+
+    /** 拦截 core 回包中的文本与图片；文本不直接发送，图片保留发送 */
+    captureResponse(data) {
+      const key = String(data?.msg_id || "")
+      const entry = key ? this.pendingResponses.get(key) : null
+      if (!entry) return
+
+      const keep = []
+      let hasContent = false
+      for (const msg of data.content || []) {
+        if (msg?.type === "text") {
+          const text = String(msg.data ?? "")
+          if (text.trim()) entry.texts.push(text)
+          continue
+        }
+        if (msg?.type === "image") {
+          if (!msg.data) continue
+          entry.images.push(msg.data)
+          keep.push(msg)
+          hasContent = true
+          continue
+        }
+        keep.push(msg)
+        if (!["at", "reply", "group"].includes(msg?.type)) hasContent = true
+      }
+
+      data.content = hasContent ? keep : []
+      entry.responded = true
+      clearTimeout(entry.idleTimer)
+      entry.idleTimer = setTimeout(entry.finish, entry.idleMs)
+    }
+
     // 下发消息
     async send(data) {
+      this.captureResponse(data)
       const ids = []
       try {
         const bot = Bot[data.bot_self_id] || Bot
