@@ -127,14 +127,14 @@ proactive_group_chat:
 models:
   # 唯一标识名，作为 model_config 的引用
   - name: gemini
-    # API 基础地址，可填反代
-    base_url: https://www.astrdark.cyou/ip/gemini
+    # API 基础地址
+    base_url: https://generativelanguage.googleapis.com
     # 是否走代理
     proxy: false
     # API Key，至少一个；列表或逗号/分号/空白分隔字符串
     api_keys:
     # 实际模型名
-    model: gemini-3.8-flash
+    model: gemini-4-hydrogen
     # 思考等级：minimal | low | medium | high
     thinking_level: high
     # 单次输出上限
@@ -225,3 +225,11 @@ system_prompt: |
   你是一个智能助手，帮助用户解决问题。请根据用户的需求提供准确、简洁、有用的回答。
   如果你不确定答案，请坦诚说明，而不是编造信息。
   请尽量使用中文回答，除非用户明确要求使用其他语言。
+
+  ## 输出格式
+
+  1. 需要发语音时用 voice 标签将文本括起来，不回复则直接且仅输出 no_reply 即可。
+  2. 格式示例:
+    - 文本消息：你好
+    - 语音消息：<voice>你好</voice>
+    - 不回复：no_reply
