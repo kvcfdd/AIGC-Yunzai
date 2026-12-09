@@ -41,3 +41,6 @@ context_retention_days: 30
 
 # 米游社接口代理地址，国际服用
 proxyAddress:
+
+# 协议端 systemd 服务名，发送消息超时后自动重启，仅 Linux 生效，留空则只断开 WebSocket 连接等待协议端自行重连
+systemd_service:

@@ -8,9 +8,10 @@ Bot.adapter.push(
     name = "OneBotv11"
     path = this.name
     echo = new Map()
-    timeout = 180000
+    timeout = 120000
     seen = new Map()
     seenTimeout = 100
+    recovered = new WeakSet()
 
     makeLog(msg) {
       return Bot.String(msg).replace(/base64:\/\/.*?(,|]|")/g, "base64://...$1")
@@ -25,6 +26,7 @@ Bot.adapter.push(
       const timeout = setTimeout(() => {
         cache.reject(Bot.makeError("请求超时", request, { timeout: this.timeout }))
         Bot.makeLog("error", ["请求超时", request], data.self_id)
+        if (action.startsWith("send_") && action.endsWith("_msg")) this.recover(data, ws)
       }, this.timeout)
 
       return cache.promise
@@ -39,6 +41,26 @@ Bot.adapter.push(
           clearTimeout(timeout)
           this.echo.delete(echo)
         })
+    }
+
+    // 发送消息超时视为协议端连接异常，主动断开该连接
+    recover(data, ws) {
+      if (Bot[data.self_id]?.ws !== ws || this.recovered.has(ws)) return
+      this.recovered.add(ws)
+      Bot.makeLog("warn", "发送消息超时，断开 WebSocket 连接", data.self_id)
+      ws.terminate()
+      this.restartProtocol(data).catch(() => {})
+    }
+
+    // Linux 下若配置的 systemd 服务存在则重启协议端
+    async restartProtocol(data) {
+      const service = cfg.bot.systemd_service
+      if (process.platform !== "linux" || !service) return
+      const { stdout } = await Bot.exec(["systemctl", "show", service, "--property=LoadState", "--value"], { quiet: true })
+      if (stdout !== "loaded") return Bot.makeLog("warn", `未找到协议端 systemd 服务：${service}`, data.self_id)
+      Bot.makeLog("mark", `发送消息超时，重启协议端服务：${service}`, data.self_id)
+      const { error, stderr } = await Bot.exec(["systemctl", "restart", service])
+      if (error) Bot.makeLog("error", [`重启协议端服务失败：${service}`, stderr || error], data.self_id)
     }
 
     async makeFile(file, opts) {
