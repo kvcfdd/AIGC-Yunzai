@@ -36,8 +36,6 @@ file_to_url_times:
 msg_type_count: false
 # 数据保留天数：对话历史、消息统计与 token 统计，超期由定时任务清理；0 表示不限制
 context_retention_days: 30
-# 以/开头转为#
-/→#: false
 
 # 米游社接口代理地址，国际服用
 proxyAddress:
