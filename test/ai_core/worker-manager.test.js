@@ -698,7 +698,7 @@ test("worker: 结束对话清除该会话任务数据", async t => {
     () => manager.status({ event: privateEvent, taskId: started.task_id }),
     value => value.status === "done",
   )
-  const removed = manager.clearByUser({ event: privateEvent })
+  const removed = await manager.clearByUser({ event: privateEvent })
   assert.equal(removed, 1)
   assert.equal(manager.store.get(started.task_id), null)
 })
@@ -724,7 +724,7 @@ test("worker: retention 为 0 时不清理", async t => {
 
   manager.store.create({ task_id: "old", self_id: "9", user_id: "1", group_id: null, status: "done", prompt: "旧任务" })
   database.prepare("UPDATE aigc_worker_task SET updated_at = ? WHERE task_id = ?").run(Date.now() - 10 * 86400000, "old")
-  assert.equal(manager.prune(), 0)
+  assert.equal(await manager.prune(), 0)
   assert.ok(manager.store.get("old"))
 })
 
@@ -749,7 +749,7 @@ test("worker: retention 为 0 时不跟随 bot 保留期", async t => {
 
   manager.store.create({ task_id: "old", self_id: "9", user_id: "1", group_id: null, status: "done", prompt: "旧任务" })
   database.prepare("UPDATE aigc_worker_task SET updated_at = ? WHERE task_id = ?").run(Date.now() - 40 * 86400000, "old")
-  assert.equal(manager.prune(), 0)
+  assert.equal(await manager.prune(), 0)
   assert.ok(manager.store.get("old"))
 })
 

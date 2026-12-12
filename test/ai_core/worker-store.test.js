@@ -78,7 +78,7 @@ test("worker store: 会话列表只显示活跃与未投递任务", t => {
   assert.equal(store.listForSession({ self_id: "9", user_id: "2", group_id: null }).length, 0)
 })
 
-test("worker store: 启动恢复与清理", t => {
+test("worker store: 启动恢复与清理", async t => {
   const { store, database } = makeStore(t)
   createTask(store)
   store.update("t1", { status: WORKER_STATUS.RUNNING })
@@ -90,7 +90,7 @@ test("worker store: 启动恢复与清理", t => {
 
   createTask(store, { task_id: "t2", status: WORKER_STATUS.DONE })
   database.prepare("UPDATE aigc_worker_task SET updated_at = ? WHERE task_id = ?").run(Date.now() - 10 * 86400000, "t2")
-  assert.equal(store.prune(1), 1)
+  assert.equal(await store.prune(1), 1)
   assert.equal(store.get("t2"), null)
 })
 
@@ -107,14 +107,14 @@ test("worker store: 事务失败回滚", t => {
   assert.equal(store.get("tx"), null)
 })
 
-test("worker store: 按会话清除与全部清除", t => {
+test("worker store: 按会话清除与全部清除", async t => {
   const { store } = makeStore(t)
   createTask(store, { task_id: "g1", group_id: "100" })
   createTask(store, { task_id: "p1" })
-  assert.equal(store.deleteForSession({ self_id: "9", user_id: "1", group_id: "100" }), 1)
+  assert.equal(await store.deleteForSession({ self_id: "9", user_id: "1", group_id: "100" }), 1)
   assert.equal(store.get("g1"), null)
   assert.ok(store.get("p1"))
-  assert.equal(store.deleteAll(), 1)
+  assert.equal(await store.deleteAll(), 1)
   assert.equal(store.get("p1"), null)
 })
 

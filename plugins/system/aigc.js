@@ -64,7 +64,7 @@ export class AigcFallback extends plugin {
     if (Bot.aigc.requestScheduler.abort(this.e)) logger.info(`用户 ${this.e.user_id} 结束对话，已中止进行中的请求`)
     let tasks = 0
     try {
-      tasks = Bot.aigc.worker?.clearByUser?.({ event: this.e }) || 0
+      tasks = (await Bot.aigc.worker?.clearByUser?.({ event: this.e })) || 0
     } catch (err) {
       logger.warn(`清除后台任务失败: ${err.message}`)
     }
@@ -82,7 +82,7 @@ export class AigcFallback extends plugin {
     for (const key of keys) logger.info(`管理员结束全部对话，已中止用户 ${key.split(":").pop()} 进行中的请求`)
     let tasks = 0
     try {
-      tasks = Bot.aigc.worker?.clearAll?.() || 0
+      tasks = (await Bot.aigc.worker?.clearAll?.()) || 0
     } catch (err) {
       logger.warn(`清除后台任务失败: ${err.message}`)
     }
@@ -105,7 +105,7 @@ export class AigcFallback extends plugin {
       const scheduler = Bot.aigc.requestScheduler
       const waitRequests = requests => (requests.length ? Promise.race([Promise.allSettled(requests.map(req => req.done)), new Promise(resolve => setTimeout(resolve, 5000))]) : Promise.resolve())
       if (all) {
-        Bot.aigc.worker?.clearAll?.()
+        await Bot.aigc.worker?.clearAll?.()
         const requests = [...scheduler.requests.values()]
         scheduler.abortAll()
         await waitRequests(requests)
@@ -115,7 +115,7 @@ export class AigcFallback extends plugin {
         return this.reply("已清除全部用户的记忆（记忆故事与长期便签）", true)
       }
 
-      Bot.aigc.worker?.clearByUser?.({ event: this.e })
+      await Bot.aigc.worker?.clearByUser?.({ event: this.e })
       const request = scheduler.get(this.e)
       scheduler.abort(this.e)
       await waitRequests(request ? [request] : [])
@@ -152,7 +152,7 @@ export class AigcFallback extends plugin {
     const keys = await pruneStats(globalThis.redis, days)
     let tasks = 0
     try {
-      tasks = Bot.aigc.worker?.prune?.() || 0
+      tasks = (await Bot.aigc.worker?.prune?.()) || 0
     } catch (err) {
       logger.warn(`后台任务清理失败: ${err.message}`)
     }

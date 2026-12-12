@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import Database from "better-sqlite3"
 import { initSchema, dropLegacyMessageFtsTriggers } from "../../lib/ai_core/memory/schema.js"
 import { ConversationStore } from "../../lib/ai_core/memory/sqlite-store.js"
+import * as noteStore from "../../lib/ai_core/memory/note-store.js"
 import * as summaryStore from "../../lib/ai_core/memory/summary-store.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
@@ -115,6 +116,30 @@ test("deleteTurnsBeforeChunked 只删除整轮都过期的数据", async () => {
   db.close()
 })
 
+test("deleteTurnsBeforeChunked 没有过期轮次时不删除", async () => {
+  const { db, store } = makeStore()
+  const insert = db.prepare("INSERT INTO aigc_message (self_id, user_id, turn, role, content, created_at, payload) VALUES (?, ?, ?, 'user', 'recent', ?, '{}')")
+  const now = Date.now()
+  for (let i = 1; i <= 500; i++) insert.run("s", "u", i, now)
+
+  assert.equal(await store.deleteTurnsBeforeChunked(now - 86400000), 0)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_message").get().n, 500)
+  db.close()
+})
+
+test("deleteTurnsBeforeChunked 并发调用不共用临时表", async () => {
+  const { db, store } = makeStore()
+  const insert = db.prepare("INSERT INTO aigc_message (self_id, user_id, turn, role, content, created_at, payload) VALUES (?, ?, ?, 'user', 'old', ?, '{}')")
+  const now = Date.now()
+  insert.run("s", "u", 1, now - 40 * 86400000)
+  const cutoff = now - 30 * 86400000
+
+  const [first, second] = await Promise.all([store.deleteTurnsBeforeChunked(cutoff), store.deleteTurnsBeforeChunked(cutoff)])
+  assert.equal(first + second, 1)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_message").get().n, 0)
+  db.close()
+})
+
 test("deleteTurnsBeforeChunked 不删除清理期间新写入的消息", async () => {
   const { db, store } = makeStore()
   const insert = db.prepare("INSERT INTO aigc_message (self_id, user_id, turn, role, content, created_at, payload) VALUES ('s', 'u', ?, 'user', ?, ?, '{}')")
@@ -162,6 +187,32 @@ test("usersWithMessagesPage 按会话游标分页", () => {
   const second = store.usersWithMessagesPage(first[first.length - 1], 200)
   assert.equal(second.length, 60)
   assert.equal(second[0].user_id, "u200")
+  db.close()
+})
+
+test("clearAllUserNotes 分批删除用户便签并保留群便签", async () => {
+  const db = new Database(":memory:")
+  noteStore.ensureNoteSchema(db)
+  const insert = db.prepare("INSERT INTO aigc_memory_note (self_id, scope, owner_id, content, last_confirmed_at, created_at, updated_at) VALUES ('s', ?, ?, ?, ?, ?, ?)")
+  const now = Date.now()
+  db.transaction(() => {
+    for (let i = 0; i < 1200; i++) insert.run("user", "u" + (i % 20), "用户便签 " + i, now, now, now)
+    for (let i = 0; i < 300; i++) insert.run("group", "g1", "群便签 " + i, now, now, now)
+  })()
+
+  assert.equal(await noteStore.clearAllUserNotes(db, { batch: 250 }), 1200)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_memory_note WHERE scope = 'user'").get().n, 0)
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_memory_note WHERE scope = 'group'").get().n, 300, "群便签不属于个人记忆")
+  db.close()
+})
+
+test("clearAllStories 按批次删除", async () => {
+  const db = new Database(":memory:")
+  summaryStore.ensureSchema(db)
+  const sid = { self_id: "s", user_id: "u" }
+  for (let i = 0; i < 5; i++) summaryStore.insertStories(db, { sid, day: `2026-11-0${i + 1}`, stories: [{ summary: `故事 ${i}` }] })
+  assert.equal(await summaryStore.clearAllStories({ database: db, batch: 2 }), 5)
+  assert.equal(summaryStore.getStories(db, sid, "2026-11-01").length, 0)
   db.close()
 })
 
