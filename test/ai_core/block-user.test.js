@@ -47,6 +47,5 @@ test("block_user: 重复操作、非法动作与渐进式注册", async () => {
   assert.match((await registry.execute("block_user", { action: "block", user_id: "999" }, ctx)).error, /bot 自身/)
 
   assert.equal(registry.tools.has("block_user"), true)
-  assert.equal(registry.isNative("block_user"), false)
-  assert.ok(registry.catalog().some(item => item.name === "block_user"))
+  assert.ok(registry.getDefinitions().some(item => item.function.name === "block_user"))
 })

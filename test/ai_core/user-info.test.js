@@ -35,7 +35,7 @@ test("user_info: 查指定用户的群成员信息", async () => {
   const result = await registry.execute("user_info", { type: "user", qq: "222" }, ctx)
   assert.match(result.result, /<qq>222<\/qq>/)
   assert.match(result.result, /<nickname>Bob<\/nickname>/)
-  assert.match(result.result, /<group_member>[\s\S]*<card>小明<\/card>[\s\S]*<title>头衔<\/title>[\s\S]*<role>群管理员<\/role>[\s\S]*<\/group_member>/)
+  assert.match(result.result, /<group_member>[\s\S]*<card>小明<\/card>[\s\S]*<title>头衔<\/title>[\s\S]*<role>group_admin<\/role>[\s\S]*<\/group_member>/)
   assert.doesNotMatch(result.result, /<note>/)
 })
 
@@ -58,7 +58,7 @@ test("user_info: 群内用主人 QQ 查用户时带上群信息", async () => {
   const ctx = makeCtx({ isGroup: true, groupId: "100", friendInfo: null, memberInfo: { card: "群主", role: "owner", nickname: "Alice" } })
   const result = await registry.execute("user_info", { type: "user", qq: "111" }, ctx)
   assert.match(result.result, /<identity>bot_owner<\/identity>/)
-  assert.match(result.result, /<group_member>[\s\S]*<role>群主<\/role>[\s\S]*<\/group_member>/)
+  assert.match(result.result, /<group_member>[\s\S]*<role>group_owner<\/role>[\s\S]*<\/group_member>/)
   assert.doesNotMatch(result.result, /<note>/)
 })
 

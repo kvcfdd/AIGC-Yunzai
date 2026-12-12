@@ -52,10 +52,3 @@ test("models: 任意命名 + openai 兼容", () => {
 test("models: 未知配置报错", () => {
   assert.throws(() => resolveModelConfig({ model_config: "missing" }, aigc), /未找到模型配置/)
 })
-
-test("models: context_window 默认 1048576（1M），可由全局/模型条目/使用点覆盖", () => {
-  assert.equal(resolveModelConfig({}, { models: [{ name: "a" }] }).context_window, 1_048_576)
-  assert.equal(resolveModelConfig({}, { models: [{ name: "a", context_window: 200000 }] }).context_window, 200000)
-  assert.equal(resolveModelConfig({ model_config: "a", context_window: 500000 }, { models: [{ name: "a", context_window: 200000 }] }).context_window, 500000)
-  assert.equal(resolveModelConfig({}, { models: [{ name: "a" }], context_window: 123456 }).context_window, 123456)
-})

@@ -1,156 +1,252 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import Database from "better-sqlite3"
 
 globalThis.logger = new Proxy(function () {}, { get: () => () => {}, apply: () => {} })
 globalThis.Bot = { gml: new Map(), pickMember: () => null, aigc: { injectMessage() {} } }
 
+const database = new Database(":memory:")
+test.after(() => database.close())
+
 const { SystemPromptBuilder } = await import("../../lib/ai_core/perception/system-prompt.js")
+const { frontToolPolicy } = await import("../../lib/ai_core/tools/tool-policy.js")
 
 const event = { isGroup: false, isMaster: true, self_id: "s", user_id: "u", sender: { nickname: "n" } }
 const config = { aigc: { system_prompt: "persona" } }
+const workspaceConfig = { aigc: { system_prompt: "persona", front_tools: ["read"] } }
 
-test("system prompt: persona 与 system_policies 结构", async () => {
-  const builder = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+/** 测试用工具注册表 */
+function registry(entries = []) {
+  return { tools: new Map(entries.map(([name, tool = {}]) => [name, { name, ...tool }])) }
+}
+
+test("system prompt: 人设原文与 system_policies 结构", async () => {
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
   const prompt = await builder.buildSystemPrompt()
-  assert.match(prompt, /<persona>\npersona\n<\/persona>/)
-  assert.match(prompt, /<system_policies>/)
+  assert.match(prompt, /^persona\n\n<system_policies>/)
+  assert.doesNotMatch(prompt, /<persona>/)
   assert.doesNotMatch(prompt, /当前目录/)
-  assert.ok(prompt.indexOf("<system_policies>") > prompt.indexOf("<persona>"))
+
+  const custom = { aigc: { system_prompt: "<persona>\n自定义\n</persona>" } }
+  const customPrompt = await new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config: custom }).buildSystemPrompt()
+  assert.match(customPrompt, /^<persona>\n自定义\n<\/persona>\n\n<system_policies>/, "配置里的人设标签原样保留")
 })
 
-test("system prompt: 工作区提示只注入 bot_owner 的运行时上下文", async () => {
-  const master = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
-  const guest = new SystemPromptBuilder({ event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+test("system prompt: 工作区提示只注入 bot_owner 且前台实际挂载了文件工具", async () => {
+  const readTools = registry([["read", { capabilities: ["workspace"] }]])
+  const master = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: readTools, config: workspaceConfig })
+  const guest = new SystemPromptBuilder({ database, event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: readTools, config: workspaceConfig })
+  const noTools = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config })
 
-  assert.doesNotMatch(await guest.buildSystemPrompt(), /当前目录/)
   assert.match(await master.buildRuntimeContext(false, {}), /<workspace_context>[\s\S]*当前目录/)
+  assert.doesNotMatch(await master.buildRuntimeContext(false, {}), /temp\/ 目录/, "只读工具不提示写入位置")
   assert.doesNotMatch(await guest.buildRuntimeContext(false, {}), /<workspace_context>/)
+  assert.doesNotMatch(await noTools.buildRuntimeContext(false, {}), /<workspace_context>/)
+})
+
+test("system prompt: 挂载写入或命令工具时才提示 temp 目录", async () => {
+  const writeTools = registry([["write", { capabilities: ["workspace", "workspace_write"] }]])
+  const config = { aigc: { system_prompt: "persona", front_tools: ["write"] } }
+  const runtime = await new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: writeTools, config }).buildRuntimeContext(false, {})
+  assert.match(runtime, /<workspace_context>[\s\S]*temp\/ 目录/)
+})
+
+test("system prompt: 旁听不注入触发用户相关提示", async () => {
+  const tools = registry([
+    ["read", { capabilities: ["workspace"] }],
+    ["write", { capabilities: ["workspace", "workspace_write"] }],
+  ])
+  const config = {
+    aigc: {
+      system_prompt: "persona",
+      front_tools: ["read", "write"],
+      voice: { model_config: "openai", group_whitelist: ["123"], models: [{ name: "openai", api_keys: ["k"] }] },
+    },
+  }
+  const groupEvent = { self_id: "s", user_id: "u", isGroup: true, group_id: "g", group_name: "G", sender: { nickname: "n" }, isMaster: true, _ambient: true }
+  const builder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools, config, toolPolicy: frontToolPolicy({ config }) })
+  const runtime = await builder.buildRuntimeContext(true, {})
+  assert.doesNotMatch(runtime, /<workspace_context>/)
+  assert.doesNotMatch(runtime, /后台任务|工具 pwsh|工具 write/)
+  assert.match(runtime, /<permission_policy note="部分操作当前不可用">[\s\S]*语音回复 `<voice>`/)
 })
 
 test("system prompt: system_policies 不出现在运行时上下文", async () => {
-  const builder = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config })
   const runtime = await builder.buildRuntimeContext(false, {})
   assert.match(runtime, /<Real_time_status>/)
   assert.equal(runtime.includes("system_policies"), false)
 })
 
 test("system prompt: 状态栏背景资料在前，触发提示在后", async () => {
-  const builder = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: registry([["read", { capabilities: ["workspace"] }]]), config: workspaceConfig })
   const runtime = await builder.buildRuntimeContext(false, {})
   assert.ok(runtime.indexOf("<persistent_memory>") < runtime.indexOf("<chat_context>"))
-  assert.ok(runtime.indexOf("<chat_context>") < runtime.indexOf("<trigger_context"))
-  assert.ok(runtime.indexOf("<trigger_context") < runtime.indexOf("<workspace_context>"))
+  assert.ok(runtime.indexOf("<chat_context>") < runtime.indexOf("<current_time>"))
+  assert.ok(runtime.indexOf("<current_time>") < runtime.indexOf("<workspace_context>"))
 })
 
-test("system prompt: 工具目录不再按总长度截断", async () => {
-  const catalog = Array.from({ length: 100 }, (_, i) => ({ name: `tool_${i}`, description: "d".repeat(240) }))
-  const builder = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => catalog }, config })
+test("system prompt: 前台技能完全由 front_skills 选择", async () => {
+  const skills = {
+    list: async () => [
+      { name: "plugin-skill", description: "插件技能", source: "plugin:demo" },
+      { name: "builtin-skill", description: "内置技能", source: "builtin" },
+      { name: "user-skill", description: "用户技能", source: "user" },
+    ],
+  }
+  const skillTools = registry([["skill"]])
+  const pluginConfig = { aigc: { system_prompt: "persona", front_skills: ["plugin-skill"] } }
+  const plugin = await new SystemPromptBuilder({ database, event, skills, tools: skillTools, config: pluginConfig, toolPolicy: frontToolPolicy({ config: pluginConfig }) }).buildSystemPrompt()
+  assert.match(plugin, /<skill_protocol>/)
+  assert.match(plugin, /<skill name="plugin-skill">插件技能<\/skill>/)
+  assert.doesNotMatch(plugin, /<skill name="builtin-skill"/)
+  assert.doesNotMatch(plugin, /<skill name="user-skill"/)
+
+  const builtinConfig = { aigc: { system_prompt: "persona", front_skills: ["builtin-skill", "user-skill"] } }
+  const builtin = await new SystemPromptBuilder({ database, event, skills, tools: skillTools, config: builtinConfig, toolPolicy: frontToolPolicy({ config: builtinConfig }) }).buildSystemPrompt()
+  assert.match(builtin, /<skill name="builtin-skill">内置技能<\/skill>/)
+  assert.match(builtin, /<skill name="user-skill">用户技能<\/skill>/)
+  assert.doesNotMatch(builtin, /<skill name="plugin-skill"/)
+})
+
+test("system prompt: 没有配置前台技能时 skill 工具与技能目录都不出现", async () => {
+  const config = { aigc: { system_prompt: "persona", front_skills: [] } }
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [{ name: "builtin-skill", description: "内置技能", source: "builtin" }] }, tools: { tools: new Map([["skill", {}]]) }, config, toolPolicy: frontToolPolicy({ config }) })
   const prompt = await builder.buildSystemPrompt()
-  assert.ok(prompt.length > 16_000)
-  assert.match(prompt, /<tool name="tool_99">/)
+  assert.doesNotMatch(prompt, /<skills>/)
+  assert.doesNotMatch(prompt, /<skill_protocol>/)
+  assert.equal(frontToolPolicy({ config }).allows("skill"), false)
 })
 
-test("system prompt: 工具描述 250 字内保留，超出截断到 240 并标注省略数", async () => {
-  const catalog = [
-    { name: "keep", description: "x".repeat(250) },
-    { name: "cut", description: "y".repeat(251) },
-  ]
-  const builder = new SystemPromptBuilder({ event, skills: { list: async () => [] }, tools: { catalog: () => catalog }, config })
-  const prompt = await builder.buildSystemPrompt()
-  assert.ok(prompt.includes(`<tool name="keep">${"x".repeat(250)}</tool>`))
-  assert.ok(prompt.includes(`<tool name="cut">${"y".repeat(240)}(已省略11字符)</tool>`))
-})
-
-test("system prompt: 插件工具与技能直接合并并带归属", async () => {
-  const builder = new SystemPromptBuilder({
-    event,
-    skills: {
-      list: async () => [
-        { name: "plugin-skill", description: "插件技能", source: "plugin:demo" },
-        { name: "builtin-skill", description: "内置技能", source: "builtin" },
-        { name: "user-skill", description: "用户技能", source: "user" },
-      ],
+test("system prompt: 非旁听轮自动召回长期记忆故事", async () => {
+  const config = { aigc: { system_prompt: "persona", memory: { enable: true, recall_min_similarity: 0.2 } } }
+  const calls = []
+  const memory = {
+    searchStories: async (sid, query, options) => {
+      calls.push({ sid, query, options })
+      return [{ id: 12, day: "2026-11-07", start_at: 0, end_at: 0, summary: "用户喜欢喝奶茶", importance: 4 }]
     },
-    tools: {
-      catalog: () => [
-        { name: "demo_tool", description: "插件工具", source: "plugin:demo", permission: "all" },
-        { name: "builtin_tool", description: "内置工具", source: "builtin", permission: "all" },
-      ],
-    },
-    config,
-  })
-  const prompt = await builder.buildSystemPrompt()
-
-  assert.match(prompt, /<skill name="builtin-skill">内置技能<\/skill>/)
-  assert.match(prompt, /<skill name="user-skill">用户技能<\/skill>/)
-  assert.match(prompt, /<skill name="plugin-skill" plugin="demo">插件技能<\/skill>/)
-  assert.match(prompt, /<tool name="builtin_tool">内置工具<\/tool>/)
-  assert.match(prompt, /<tool name="demo_tool" plugin="demo">插件工具<\/tool>/)
-  assert.doesNotMatch(prompt, /<plugins>/)
-  assert.doesNotMatch(prompt, /plugin_view/)
-  assert.ok(prompt.indexOf('name="builtin_tool"') < prompt.indexOf('name="demo_tool"'))
-  assert.ok(prompt.indexOf('name="builtin-skill"') < prompt.indexOf('name="user-skill"'))
-  assert.ok(prompt.indexOf('name="user-skill"') < prompt.indexOf('name="plugin-skill"'))
-})
-
-test("system prompt: 没有插件工具时不包含插件提示", async () => {
-  const builder = new SystemPromptBuilder({
-    event,
-    skills: { list: async () => [{ name: "builtin-skill", description: "内置技能", source: "builtin" }] },
-    tools: { catalog: () => [{ name: "builtin_tool", description: "内置工具", source: "builtin" }] },
-    config,
-  })
-  const prompt = await builder.buildSystemPrompt()
-
-  assert.match(prompt, /<capability_protocol>/)
-  assert.match(prompt, /<tool name="builtin_tool">内置工具<\/tool>/)
-  assert.doesNotMatch(prompt, /plugin_view/)
-  assert.doesNotMatch(prompt, /<plugins>/)
-  assert.doesNotMatch(prompt, /插件/)
-})
-
-test("system prompt: 非 bot_owner 权限提示包含插件工具", async () => {
-  const builder = new SystemPromptBuilder({
-    event: { ...event, isMaster: false },
-    skills: { list: async () => [] },
-    tools: {
-      catalog: () => [
-        { name: "pwsh", description: "", source: "builtin", permission: "master" },
-        { name: "demo_tool", description: "", source: "plugin:demo", permission: "master" },
-      ],
-    },
-    config,
-  })
+  }
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config, memory })
+  builder.setKnowledgeQuery("周末去哪里玩比较好")
   const runtime = await builder.buildRuntimeContext(false, {})
+  assert.match(runtime, /<recalled_memory>/)
+  assert.match(runtime, /story_id=12/)
+  assert.match(runtime, /用户喜欢喝奶茶/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].options.limit, 3)
+  assert.equal(calls[0].options.minSimilarity, 0.2)
+  assert.deepEqual(calls[0].sid, { self_id: "s", user_id: "u" })
 
+  builder.setKnowledgeQuery("嗯")
+  assert.doesNotMatch(await builder.buildRuntimeContext(false, {}), /<recalled_memory>/)
+  assert.doesNotMatch(await builder.buildRuntimeContext(true, {}), /<recalled_memory>/)
+
+  const injectedBuilder = new SystemPromptBuilder({ database, event: { ...event, _injected: true }, skills: { list: async () => [] }, tools: {}, config, memory })
+  injectedBuilder.setKnowledgeQuery("周末去哪里玩比较好")
+  assert.doesNotMatch(await injectedBuilder.buildRuntimeContext(false, {}), /<recalled_memory>/)
+})
+
+test("system prompt: 工具由函数定义直接挂载，不进入提示词", async () => {
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: { catalog: () => [{ name: "demo_tool", description: "插件工具", source: "plugin:demo" }] }, config: { aigc: { system_prompt: "persona", front_tools: ["web_search", "demo_tool"] } } })
+  const prompt = await builder.buildSystemPrompt()
+  assert.doesNotMatch(prompt, /<available_tools>/)
+  assert.doesNotMatch(prompt, /<capability_protocol>/)
+  assert.doesNotMatch(prompt, /<tool name=/)
+  assert.doesNotMatch(prompt, /tool_view|tool_exec/)
+})
+
+test("system prompt: 非 bot_owner 权限提示只列实际挂载的受限工具", async () => {
+  const toolRegistry = {
+    tools: new Map([
+      ["pwsh", { name: "pwsh" }],
+      ["demo_tool", { name: "demo_tool", permission: "master" }],
+      ["read", { name: "read" }],
+    ]),
+  }
+  const builder = new SystemPromptBuilder({ database, event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: toolRegistry, config: { aigc: { system_prompt: "persona", front_tools: ["pwsh", "demo_tool", "read"] } } })
+  const runtime = await builder.buildRuntimeContext(false, {})
   assert.match(runtime, /pwsh/)
   assert.match(runtime, /demo_tool/)
   assert.doesNotMatch(runtime, /工具 read/)
 })
 
-test("system prompt: 语音白名单外提示语音不可用", async () => {
-  const config = { aigc: { system_prompt: "persona", voice: { group_whitelist: ["123"] } } }
-  const groupEvent = { ...event, isGroup: true, group_id: "456" }
-  const builder = new SystemPromptBuilder({ event: groupEvent, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
-  const runtime = await builder.buildRuntimeContext(false, {})
-  assert.match(runtime, /<voice_policy available="false">/)
-  assert.match(runtime, /语音回复 `<voice>` 不可用/)
+test("system prompt: 后台任务已挂载但当前用户无权使用时提示不可用", async () => {
+  const workerTools = registry([["worker_task", { name: "worker_task" }]])
+  const baseConfig = { aigc: { system_prompt: "persona", worker: { enable: true } } }
+  const guest = new SystemPromptBuilder({ database, event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: workerTools, config: baseConfig, toolPolicy: frontToolPolicy({ config: baseConfig }) })
+  const runtime = await guest.buildRuntimeContext(false, {})
+  assert.match(runtime, /<permission_policy note="用户权限受限，部分操作不可用">[\s\S]*后台任务 `worker_task`/)
 
-  const allowedBuilder = new SystemPromptBuilder({ event: { ...groupEvent, group_id: "123" }, skills: { list: async () => [] }, tools: { catalog: () => [] }, config })
-  assert.doesNotMatch(await allowedBuilder.buildRuntimeContext(false, {}), /<voice_policy/)
+  const master = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: workerTools, config: baseConfig, toolPolicy: frontToolPolicy({ config: baseConfig }) })
+  assert.doesNotMatch(await master.buildRuntimeContext(false, {}), /后台任务 `worker_task`/)
 
-  const openBuilder = new SystemPromptBuilder({ event: groupEvent, skills: { list: async () => [] }, tools: { catalog: () => [] }, config: { aigc: { system_prompt: "persona" } } })
-  assert.doesNotMatch(await openBuilder.buildRuntimeContext(false, {}), /<voice_policy/, "未配置白名单时所有人可用")
+  const allowedConfig = { aigc: { system_prompt: "persona", worker: { enable: true, allow_others: true } } }
+  const allowed = new SystemPromptBuilder({ database, event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: workerTools, config: allowedConfig, toolPolicy: frontToolPolicy({ config: allowedConfig }) })
+  assert.doesNotMatch(await allowed.buildRuntimeContext(false, {}), /后台任务 `worker_task`/)
+
+  const disabledConfig = { aigc: { system_prompt: "persona" } }
+  const disabled = new SystemPromptBuilder({ database, event: { ...event, isMaster: false }, skills: { list: async () => [] }, tools: workerTools, config: disabledConfig, toolPolicy: frontToolPolicy({ config: disabledConfig }) })
+  assert.doesNotMatch(await disabled.buildRuntimeContext(false, {}), /后台任务 `worker_task`/, "后台任务未开启时不提示")
+
+  const ambient = new SystemPromptBuilder({ database, event: { ...event, isMaster: false, _ambient: true }, skills: { list: async () => [] }, tools: workerTools, config: baseConfig, toolPolicy: frontToolPolicy({ config: baseConfig }) })
+  assert.doesNotMatch(await ambient.buildRuntimeContext(true, {}), /后台任务 `worker_task`/, "旁听不提示后台任务权限")
 })
 
-test("system prompt: 有工具时包含 capability_protocol", async () => {
-  const builder = new SystemPromptBuilder({
-    event,
-    skills: { list: async () => [] },
-    tools: { catalog: () => [{ name: "web_search", description: "Search the web." }] },
-    config,
-  })
-  const prompt = await builder.buildSystemPrompt()
-  assert.match(prompt, /<capability_protocol>/)
-  assert.match(prompt, /<tool name="web_search">Search the web\.<\/tool>/)
+test("system prompt: 后台任务状态按上限截断并标记省略", async () => {
+  const workerTools = registry([["worker_task", { name: "worker_task" }]])
+  const config = { aigc: { system_prompt: "persona", worker: { enable: true } } }
+  const worker = { listForSession: () => [{ task_id: "t1", status: "running", prompt: "p".repeat(200), result_summary: "s".repeat(120), updated_at: Date.now() }] }
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: workerTools, config, toolPolicy: frontToolPolicy({ config }), worker })
+  const runtime = await builder.buildRuntimeContext(false, {})
+  assert.match(runtime, /p{140}\.\.\./)
+  assert.match(runtime, /s{100}\.\.\./)
+})
+
+test("system prompt: 选择的服务商填写 Key 且白名单外时提示语音不可用", async () => {
+  const voice = { model_config: "openai", group_whitelist: ["123"], models: [{ name: "openai", api_keys: ["k"] }] }
+  const config = { aigc: { system_prompt: "persona", voice } }
+  const groupEvent = { ...event, isGroup: true, group_id: "456" }
+  const builder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config })
+  const runtime = await builder.buildRuntimeContext(false, {})
+  assert.match(runtime, /<permission_policy note="部分操作当前不可用">[\s\S]*语音回复 `<voice>`/)
+
+  const qqConfig = {
+    aigc: { system_prompt: "persona", voice: { model_config: "openai", qq_whitelist: ["999"], models: [{ name: "openai", api_keys: ["k"] }] } },
+  }
+  const qqRuntime = await new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: qqConfig }).buildRuntimeContext(false, {})
+  assert.match(qqRuntime, /语音回复 `<voice>`/)
+
+  const bothConfig = {
+    aigc: { system_prompt: "persona", voice: { model_config: "openai", group_whitelist: ["123"], qq_whitelist: ["999"], models: [{ name: "openai", api_keys: ["k"] }] } },
+  }
+  const bothRuntime = await new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: bothConfig }).buildRuntimeContext(false, {})
+  assert.match(bothRuntime, /语音回复 `<voice>`/)
+
+  const allowedBuilder = new SystemPromptBuilder({ database, event: { ...groupEvent, group_id: "123" }, skills: { list: async () => [] }, tools: {}, config })
+  assert.doesNotMatch(await allowedBuilder.buildRuntimeContext(false, {}), /语音回复 `<voice>`/)
+
+  const openBuilder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: { aigc: { system_prompt: "persona" } } })
+  assert.doesNotMatch(await openBuilder.buildRuntimeContext(false, {}), /语音回复 `<voice>`/, "未配置白名单时所有人可用")
+
+  const unavailable = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: { aigc: { system_prompt: "persona", voice: { group_whitelist: ["123"] } } } })
+  assert.doesNotMatch(await unavailable.buildRuntimeContext(false, {}), /语音回复 `<voice>`/, "没有填写 Key 时不提示白名单")
+
+  const otherProvider = {
+    aigc: {
+      system_prompt: "persona",
+      voice: { model_config: "openai", group_whitelist: ["123"], models: [{ name: "openai" }, { name: "wusound", api_keys: ["k"] }] },
+    },
+  }
+  const otherBuilder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: otherProvider })
+  assert.doesNotMatch(await otherBuilder.buildRuntimeContext(false, {}), /语音回复 `<voice>`/, "只看当前选择的服务商")
+
+  const keyOnly = {
+    aigc: {
+      system_prompt: "persona",
+      voice: { model_config: "wusound", group_whitelist: ["123"], models: [{ name: "wusound", api_keys: ["k"] }] },
+    },
+  }
+  const keyOnlyBuilder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: keyOnly })
+  assert.match(await keyOnlyBuilder.buildRuntimeContext(false, {}), /<permission_policy note="部分操作当前不可用">[\s\S]*语音回复 `<voice>`/, "填写 Key 后即可提示")
 })

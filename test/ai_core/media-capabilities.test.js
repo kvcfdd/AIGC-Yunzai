@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { applyMediaCapabilities, buildRecognitionMessages, mediaCapabilities, prepareMediaMessages, prepareMessagesForApi } from "../../lib/ai_core/llm/media-capabilities.js"
+import { buildRecognitionMessages, mediaCapabilities, prepareMediaMessages, prepareMessagesForApi } from "../../lib/ai_core/llm/media-capabilities.js"
 
 globalThis.logger = { info() {}, mark() {}, warn() {}, error() {}, debug() {} }
 
@@ -180,10 +180,10 @@ test("media: skipFallback 时不调用识别", async () => {
   assert.equal(out[0].content, "x\n[图片]")
 })
 
-test("media: 正文已有媒体标记时不重复追加占位", () => {
-  const out = applyMediaCapabilities([{ role: "user", content: "[视频](https://x/a.mp4)", videos: ["data:video/mp4;base64,x"] }], { image: true, audio: true, video: false })
+test("media: 正文已有媒体标记时不重复追加占位", async () => {
+  const out = await prepareMediaMessages([{ role: "user", content: "[视频](https://x/a.mp4)", videos: ["data:video/mp4;base64,x"] }], { image: true, audio: true, video: false }, { skipFallback: true })
   assert.equal(out[0].content, "[视频](https://x/a.mp4)")
-  const out2 = applyMediaCapabilities([{ role: "user", content: "[语音](https://x/a.mp3)", audios: ["data:audio/mp3;base64,x"] }], { image: true, audio: false, video: true })
+  const out2 = await prepareMediaMessages([{ role: "user", content: "[语音](https://x/a.mp3)", audios: ["data:audio/mp3;base64,x"] }], { image: true, audio: false, video: true }, { skipFallback: true })
   assert.equal(out2[0].content, "[语音](https://x/a.mp3)")
 })
 
@@ -322,7 +322,7 @@ test("media: 视频抽帧失败时降级为全模态总结", async () => {
   assert.match(out[0].content, /\[视频识别\]\n总结$/)
 })
 
-test("media: 关闭能力转文本占位且不修改原消息", () => {
+test("media: 关闭能力转文本占位且不修改原消息", async () => {
   const messages = [
     {
       role: "user",
@@ -333,7 +333,7 @@ test("media: 关闭能力转文本占位且不修改原消息", () => {
       video_paths: ["/tmp/a.mp4"],
     },
   ]
-  const out = applyMediaCapabilities(messages, { image: false, audio: true, video: true })
+  const out = await prepareMediaMessages(messages, { image: false, audio: true, video: true }, { skipFallback: true })
   assert.equal(out[0].content, "hi\n[图片]")
   assert.equal("images" in out[0], false)
   assert.equal("image_paths" in out[0], false)

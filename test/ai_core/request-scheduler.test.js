@@ -61,3 +61,19 @@ test("request-scheduler: abort / abortAmbient / abortAll", () => {
   assert.deepEqual(keys.sort(), ["1:2", "1:3", "1:4"])
   assert.equal(c3.signal.aborted, true)
 })
+
+test("request-scheduler: 排队输入可通过中止标记感知结束对话", () => {
+  const c = new RequestScheduler()
+  const e = { self_id: "1", user_id: "2" }
+  const mark = c.abortMark(e)
+  assert.equal(c.abortedSince(e, mark), false)
+
+  // 没有已注册请求时 abort 也要留下标记，覆盖仍在排队的输入
+  assert.equal(c.abort(e), false)
+  assert.equal(c.abortedSince(e, mark), true)
+
+  const later = c.abortMark(e)
+  assert.equal(c.abortedSince(e, later), false)
+  c.abortAll()
+  assert.equal(c.abortedSince(e, later), true)
+})

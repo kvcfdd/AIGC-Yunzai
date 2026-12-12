@@ -21,14 +21,10 @@ const originals = {
   clearUser: store.clearUser,
   clearContext: store.clearContext,
   clearContextMessages: store.clearContextMessages,
-  clearAll: store.clearAll,
   clearAllChunked: store.clearAllChunked,
-  clearAllContext: store.clearAllContext,
   clearAllContextChunked: store.clearAllContextChunked,
-  clearOrphanContext: store.clearOrphanContext,
   clearOrphanContextChunked: store.clearOrphanContextChunked,
   clearExpiredContextChunked: store.clearExpiredContextChunked,
-  deleteTurnsBefore: store.deleteTurnsBefore,
   deleteTurnsBeforeChunked: store.deleteTurnsBeforeChunked,
 }
 after(() => {
@@ -64,13 +60,6 @@ function mockStore() {
   store.clearContextMessages = () => {
     context = context.filter(row => row.role === "summary")
   }
-  store.clearExpiredContext = () => {
-    const cutoff = Date.now() - 30 * 86400000
-    const before = context.length
-    const latest = Math.max(0, ...rows.filter(row => row.created_at >= cutoff).map(row => row.turn))
-    context = context.filter(row => row.role === "summary" || row.turn >= latest)
-    return before - context.length
-  }
   store.replaceContext = (_sid, summary, records) => {
     context = []
     if (summary) context.push({ turn: 0, seq: 0, role: "summary", content: summary, payload: "{}" })
@@ -86,21 +75,11 @@ function mockStore() {
   store.clearContext = () => {
     context = []
   }
-  store.clearAll = () => {
-    rows = []
-  }
   store.clearAllChunked = async () => {
     rows = []
   }
-  store.clearAllContext = () => {
-    context = []
-  }
   store.clearAllContextChunked = async () => {
     context = []
-  }
-  store.clearOrphanContext = () => {
-    if (!rows.length) context = []
-    return context.length
   }
   store.clearOrphanContextChunked = async () => {
     if (!rows.length) context = []
@@ -113,7 +92,6 @@ function mockStore() {
     context = context.filter(row => row.role === "summary" || row.turn >= latest)
     return before - context.length
   }
-  store.deleteTurnsBefore = () => 0
   store.deleteTurnsBeforeChunked = async () => 0
 }
 
@@ -137,6 +115,15 @@ test("冷启动时带原表最近 10 轮，不足 10 轮则全部，并播种上
   const again = await memory.getMessages("s", "u")
   assert.equal(again.messages.length, 3)
   assert.equal(again.messages[0].content, "第1轮")
+})
+
+test("只有摘要的上下文不按冷启动重播历史", async () => {
+  useRows(30)
+  context = [{ turn: 0, seq: 0, role: "summary", content: "旧摘要", payload: "{}" }]
+  const { messages, summary } = await memory.getMessages("s", "u")
+  assert.equal(messages.length, 0, "压缩后的空上下文不能再从历史表补回")
+  assert.equal(summary, "旧摘要")
+  assert.equal(context.length, 1)
 })
 
 test("冷启动时原表超过 10 轮只带最近 10 轮并播种", async () => {
@@ -238,16 +225,16 @@ test("结束会话保留每日总结，清除记忆只删除总结并记录时�
   const db = new Database(":memory:")
   summaryStore.ensureSchema(db)
   const sid = { self_id: "s", user_id: "u" }
-  summaryStore.insertSummary(db, { sid, day: "2026-11-01", summary: "用户喜欢喝奶茶" })
+  summaryStore.insertStories(db, { sid, day: "2026-11-01", stories: [{ summary: "用户喜欢喝奶茶" }] })
 
   useRows(2)
   await memory.clearSession("s", "u")
   assert.equal(rows.length, 0)
-  assert.ok(summaryStore.getSummary(db, sid, "2026-11-01"), "结束对话不清除已总结的记忆")
+  assert.ok(summaryStore.getStories(db, sid, "2026-11-01").length, "结束对话不清除已总结的记忆")
 
   useRows(2)
   await memory.clearMemory("s", "u", { database: db })
-  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01"), null)
+  assert.equal(summaryStore.getStories(db, sid, "2026-11-01").length, 0)
   assert.equal(rows.length, 2, "清除记忆不删除对话记录")
   assert.ok(summaryStore.getClearMark(db, sid) > 0, "清除记忆记录时间点，避免旧消息重新生成总结")
   db.close()
@@ -257,12 +244,12 @@ test("清除全部记忆删除所有每日总结但保留对话上下文", async
   const db = new Database(":memory:")
   summaryStore.ensureSchema(db)
   const sid = { self_id: "s", user_id: "u" }
-  summaryStore.insertSummary(db, { sid, day: "2026-11-01", summary: "用户喜欢喝奶茶" })
+  summaryStore.insertStories(db, { sid, day: "2026-11-01", stories: [{ summary: "用户喜欢喝奶茶" }] })
 
   useRows(2)
   context = [{ turn: 0, seq: 0, role: "summary", content: "摘要", payload: "{}" }]
   await memory.clearAllMemory({ database: db })
-  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01"), null)
+  assert.equal(summaryStore.getStories(db, sid, "2026-11-01").length, 0)
   assert.equal(rows.length, 2, "清除记忆不删除对话记录")
   assert.equal(context.length, 1, "清除记忆不清除上下文")
   assert.ok(summaryStore.getClearMark(db, sid) > 0)

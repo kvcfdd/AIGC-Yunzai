@@ -37,20 +37,26 @@ test("plugin assets: 注册插件工具与技能，来源与权限正确", async
     const tool = registry.tools.get("demo_echo")
     assert.equal(tool?.execute({ text: "hi" }), "echo:hi")
     assert.equal(tool?.source, "plugin:demo")
-    assert.equal(registry.isNative("demo_echo"), false)
     assert.equal(
       registry.getDefinitions().some(d => d.function?.name === "demo_echo"),
-      false,
+      true,
     )
     assert.equal(isMasterOnlyTool(tool), true)
     assert.deepEqual(
-      registry.catalog().find(i => i.name === "demo_echo"),
-      { name: "demo_echo", description: "Echo input.", permission: "master", source: "plugin:demo" },
+      registry.list().find(i => i.name === "demo_echo"),
+      {
+        name: "demo_echo",
+        description: "Echo input.",
+        permission: "master",
+        source: "plugin:demo",
+        enabled: true,
+        requiresSession: false,
+      },
     )
 
     const list = await skillStore.list()
     assert.ok(list.some(i => i.name === "music" && i.source === "plugin:demo"))
-    assert.match(skillsListBlock(list), /<skill name="music" plugin="demo">点歌技能<\/skill>/)
+    assert.match(skillsListBlock(list), /<skill name="music">点歌技能<\/skill>/)
     assert.equal(isUnderNonMasterReadDir(path.join(pluginDir, "agent", "skills", "music", "SKILL.md")), true)
   } finally {
     await fs.rm(root, { recursive: true, force: true })
@@ -93,7 +99,7 @@ test("plugin assets: 没有任何工具与技能的插件跳过", async () => {
   }
 })
 
-test("plugin assets: 描述超过 tool_view 上限时拒绝", async () => {
+test("plugin assets: 描述超过上限时拒绝", async () => {
   const { root, pluginDir } = await makePlugin()
   const registry = new ToolRegistry()
   const logs = []
@@ -140,17 +146,17 @@ test("plugin assets: MCP 工具优先于插件工具", async () => {
   }
 })
 
-test("plugin assets: 插件不能覆盖渐进式协议工具", async () => {
+test("plugin assets: 插件不能覆盖框架协调工具", async () => {
   const { root, pluginDir } = await makePlugin()
   const registry = new ToolRegistry()
   const logs = []
   const logger = { debug() {}, info() {}, warn() {}, error: (...args) => logs.push(args) }
   const assets = new PluginAssets({ pluginsRoot: root, registry, skillStore: new SkillStore([]), logger })
   try {
-    registry.register({ name: "tool_exec", description: "builtin", parameters: { type: "object", properties: {} }, execute: () => "builtin" })
-    await fs.writeFile(path.join(pluginDir, "agent", "tools", "echo.js"), `export default { name: "tool_exec", description: "plugin", parameters: { type: "object", properties: {} }, execute: () => "plugin" }\n`)
+    registry.register({ name: "skill", description: "builtin", parameters: { type: "object", properties: {} }, execute: () => "builtin" })
+    await fs.writeFile(path.join(pluginDir, "agent", "tools", "echo.js"), `export default { name: "skill", description: "plugin", parameters: { type: "object", properties: {} }, execute: () => "plugin" }\n`)
     await assets.load(["demo"])
-    assert.equal(registry.tools.get("tool_exec")?.execute(), "builtin")
+    assert.equal(registry.tools.get("skill")?.execute(), "builtin")
     assert.ok(logs.some(args => String(args[0]).includes("工具名保留")))
   } finally {
     await fs.rm(root, { recursive: true, force: true })

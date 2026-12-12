@@ -3,13 +3,14 @@ import { formatUsageDate } from "../../lib/ai_core/llm/token-usage.js"
 /** 统计范围：含今天在内的最近 30 天 */
 const RANGE_DAYS = 30
 
-const CHANNEL_ORDER = ["main", "ambient", "multimodal", "agent", "memory", "default"]
+const CHANNEL_ORDER = ["main", "ambient", "multimodal", "subagent", "worker", "memory", "default"]
 const CHANNEL_META = {
   main: { label: "主对话", color: "#4c6ef5" },
   ambient: { label: "群旁听", color: "#12b886" },
   multimodal: { label: "多模态", color: "#f59f00" },
-  agent: { label: "子代理", color: "#7950f2" },
-  memory: { label: "记忆总结", color: "#e8590c" },
+  subagent: { label: "子代理", color: "#7950f2" },
+  worker: { label: "后台任务", color: "#e8590c" },
+  memory: { label: "记忆总结", color: "#1098ad" },
   default: { label: "其他", color: "#94a3b8" },
 }
 

@@ -25,6 +25,9 @@ proxy:
 # 思考轮次上限 (2-150)
 max_tool_rounds: 30
 
+# 前台上下文窗口上限（k token），达到后压缩；0 表示关闭
+front_context_window_k: 100
+
 # 群聊记录携带条数，0 则不携带
 group_history_count: 30
 
@@ -59,15 +62,20 @@ embeddings:
   adapter: gemini
   # 向量模型配置
   model_config: gemini
+  # 记忆向量检索的余弦相似度下限 (0-1)，0 表示不过滤
+  retrieval:
+    min_similarity: 0
 
 # 记忆系统
 memory:
-  # 是否启用每日总结
+  # 是否启用长期记忆故事
   enable: false
-  # 总结模型配置；留空跟随主对话
+  # 故事整理模型配置；留空跟随主对话
   model_config:
-  # 总结模型使用的请求适配器；留空跟随全局
+  # 故事整理请求适配器；留空跟随全局
   adapter:
+  # 自动召回相似度下限 (0-1)，0 表示不过滤
+  recall_min_similarity: 0.4
   # 语义检索重排模型配置
   rerank_model:
 
@@ -139,8 +147,6 @@ models:
     thinking_level: high
     # 单次输出上限
     max_output_tokens: 65536
-    # 模型上下文窗口
-    context_window: 1048576
     # 失败重试次数 0-10
     retry_count: 0
 
@@ -190,6 +196,73 @@ transcription:
       headers:
       timeout_ms: 30000
 
+# 前台工具：只挂载作用于自身的轻量工具，重活交给子代理或后台任务；skill、subagent 与 worker_task 按配置自动挂载
+front_tools:
+  - media
+  - schedule_task
+
+# 前台技能：勾选后前台可加载，并自动挂载 skill 工具
+front_skills: []
+
+# 同步子代理：存在有效子代理时前台自动挂载 subagent 工具，用途由各自的描述与工具决定
+# 每个子代理可选 model_config 与 adapter，留空跟随全局配置
+subagents:
+  - name: as1
+    description: 互联网搜索助手
+    prompt: |
+      你负责互联网检索与资料整理。需要实时信息时使用 web_search 和 web_fetch 查证，
+      只返回与任务相关的事实、链接和出处；未查到的内容如实说明，不要编造。
+    tools:
+      - web_fetch
+      - web_search
+  - name: memory
+    description: 当前用户与当前群的长期记忆管理助手，写入、修正、删除画像或记忆检索
+    prompt: |
+      你负责当前用户与当前群的长期记忆管理。回忆过去对话或用户偏好时先用 memory_search 检索，
+      摘要不足时用 memory_read 读取原文；需要记住、修正或删除长期信息时用 memory_update 整理。
+      只处理记忆相关操作，返回精炼、客观的结果，不要代替前台与用户聊天。
+    tools:
+      - memory_search
+      - memory_read
+      - memory_update
+
+# 后台任务：前台保留人格与轻量工具，干活交给独立执行器
+worker:
+  # 开启后前台自动挂载 worker_task 工具，并按 worker.tools 选择后台工具
+  enable: false
+  # 是否允许非 bot_owner 使用
+  allow_others: false
+  # 后台任务使用的模型配置；留空跟随 aigc.model_config
+  model_config:
+  # 后台任务使用的请求适配器；留空跟随全局
+  adapter:
+  # 单次任务最大工具轮次 (2-150)
+  max_turns: 50
+  # 单次任务超时（毫秒），默认 30 分钟
+  timeout_ms: 1800000
+  # 后台上下文窗口上限（k token），达到后压缩；0 表示关闭
+  context_window_k: 600
+  # 全局同时运行的后台任务数 (1-5)
+  max_concurrent: 3
+  # 同一会话同时运行的后台任务数 (1-3)
+  max_per_user: 1
+  # 任务记录保留天数；留空跟随 bot.context_retention_days，0 表示不限制
+  retention_days: 7
+  # 后台任务可用工具
+  tools:
+    - read
+    - write
+    - edit
+    - glob
+    - grep
+    - pwsh
+    - bash
+    - web_search
+    - web_fetch
+    - media_load
+  # 后台技能：勾选后后台可加载，并自动挂载 skill 工具
+  skills: []
+
 # MCP 工具服务器
 mcp:
   servers: []
@@ -220,7 +293,7 @@ mcp:
 
 # 系统提示词
 # 回复语音，使用voice标签包裹文本，一次只发一条，示例：<voice>这是一条语音消息</voice>
-# 直接输出no_reply则表示已读不回，不进行任何输出
+# 直接输出 [NO_REPLY] 则表示已读不回，不进行任何输出
 system_prompt: |
   你是一个智能助手，帮助用户解决问题。请根据用户的需求提供准确、简洁、有用的回答。
   如果你不确定答案，请坦诚说明，而不是编造信息。
@@ -228,8 +301,8 @@ system_prompt: |
 
   ## 输出格式
 
-  1. 需要发语音时用 voice 标签将文本括起来，不回复则直接且仅输出 no_reply 即可。
+  1. 需要发语音时用 voice 标签将文本括起来，不回复则直接且仅输出 [NO_REPLY] 即可。
   2. 格式示例:
     - 文本消息：你好
     - 语音消息：<voice>你好</voice>
-    - 不回复：no_reply
+    - 不回复：[NO_REPLY]

@@ -29,7 +29,7 @@ function sampleRedis() {
     [usageKey({ date: day(0), user: "200", group: "300" })]: { input: "100", output: "20", cache_hit: "30" },
     [usageKey({ date: day(0), channel: "ambient", user: "201", group: "300" })]: { input: "50", output: "10" },
     [usageKey({ date: day(0), user: "200" })]: { input: "7", output: "3" },
-    [usageKey({ date: day(1), channel: "agent", user: "200", group: "301" })]: { input: "1000", output: "500" },
+    [usageKey({ date: day(1), channel: "subagent", user: "200", group: "301" })]: { input: "1000", output: "500" },
     [usageKey({ date: day(30), user: "200", group: "300" })]: { input: "9999", output: "9999" },
   })
 }

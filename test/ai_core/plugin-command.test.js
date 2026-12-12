@@ -264,11 +264,7 @@ test("plugin command: 没有插件匹配且早柚未连接时返回提示", asyn
 
 test("plugin command: 注册为常驻工具", () => {
   assert.ok(tools.tools.has("plugin_command"))
-  assert.equal(tools.isNative("plugin_command"), true)
-  assert.equal(
-    tools.catalog().some(item => item.name === "plugin_command"),
-    false,
-  )
+  assert.ok(tools.getDefinitions().some(item => item.function.name === "plugin_command"))
 })
 
 test("plugin command: 插件调度器导入路径有效", async () => {

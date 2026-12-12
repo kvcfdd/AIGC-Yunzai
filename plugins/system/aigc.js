@@ -12,7 +12,7 @@ export class AigcFallback extends plugin {
       event: "message",
       priority: 999999999,
       task: [
-        { name: "AIGC每日记忆总结", cron: "0 0 0 * * *", fnc: () => this.summarizeMemory() },
+        { name: "AIGC每日记忆故事整理", cron: "0 10 0 * * *", fnc: () => this.summarizeMemory() },
         { name: "AIGC数据清理", cron: "0 17 4 * * *", fnc: () => this.pruneContext() },
       ],
       rule: [
@@ -34,10 +34,14 @@ export class AigcFallback extends plugin {
   }
 
   // 裸 @ 是否进入对话
-  accept(e) {
+  async accept(e) {
     if (!e.msg && e.atBot && cfg.aigc?.reply_on_bare_at) {
-      const res = this.aigcChat()
-      return res ? "return" : false
+      try {
+        await this.aigcChat()
+      } catch (err) {
+        logger.error(`裸 @ 对话失败: ${err.message}`)
+      }
+      return "return"
     }
     return false
   }
@@ -58,6 +62,13 @@ export class AigcFallback extends plugin {
   // 结束对话：中止进行中的请求并清空会话上下文
   async clearConv() {
     if (Bot.aigc.requestScheduler.abort(this.e)) logger.info(`用户 ${this.e.user_id} 结束对话，已中止进行中的请求`)
+    let tasks = 0
+    try {
+      tasks = Bot.aigc.worker?.clearByUser?.({ event: this.e }) || 0
+    } catch (err) {
+      logger.warn(`清除后台任务失败: ${err.message}`)
+    }
+    if (tasks) logger.info(`用户 ${this.e.user_id} 结束对话，已清除 ${tasks} 个后台任务`)
 
     await Bot.aigc.memory.clearSession(this.e.self_id, this.e.user_id)
     logger.info(`用户 ${this.e.user_id} 结束了对话，已清除会话上下文`)
@@ -69,42 +80,63 @@ export class AigcFallback extends plugin {
 
     const keys = Bot.aigc.requestScheduler.abortAll()
     for (const key of keys) logger.info(`管理员结束全部对话，已中止用户 ${key.split(":").pop()} 进行中的请求`)
+    let tasks = 0
+    try {
+      tasks = Bot.aigc.worker?.clearAll?.() || 0
+    } catch (err) {
+      logger.warn(`清除后台任务失败: ${err.message}`)
+    }
+    if (tasks) logger.info(`管理员结束全部对话，已清除 ${tasks} 个后台任务`)
 
     await Bot.aigc.memory.clearAll()
     logger.info("管理员结束了全部对话，已清除所有会话上下文")
     return this.reply("已结束全部对话，会话上下文已清除", true)
   }
 
-  // 清除记忆：删除每日总结与用户画像
+  // 清除记忆：删除记忆故事与长期便签
   async clearMemory() {
     const all = /全部/.test(this.e.msg)
     if (all && !this.e.isMaster) return false
 
     try {
+      // 清除时间点在等待之前确定：命令之后到达的新消息不能被一并排除
+      const clearedAt = Date.now()
+      // 先取消后台任务，再中止并等待前台在途请求，避免清除之后继续写入便签
+      const scheduler = Bot.aigc.requestScheduler
+      const waitRequests = requests => (requests.length ? Promise.race([Promise.allSettled(requests.map(req => req.done)), new Promise(resolve => setTimeout(resolve, 5000))]) : Promise.resolve())
       if (all) {
-        await Bot.aigc.memory.clearAllMemory()
+        Bot.aigc.worker?.clearAll?.()
+        const requests = [...scheduler.requests.values()]
+        scheduler.abortAll()
+        await waitRequests(requests)
+        await Bot.aigc.memory.clearAllMemory({ now: clearedAt })
         await clearPersistentMemory({ scope: "users" })
-        logger.info("管理员清除了全部用户的每日总结与用户画像")
-        return this.reply("已清除全部用户的记忆（每日总结与用户画像）", true)
+        logger.info("管理员清除了全部用户的记忆故事与长期便签")
+        return this.reply("已清除全部用户的记忆（记忆故事与长期便签）", true)
       }
 
-      await Bot.aigc.memory.clearMemory(this.e.self_id, this.e.user_id)
+      Bot.aigc.worker?.clearByUser?.({ event: this.e })
+      const request = scheduler.get(this.e)
+      scheduler.abort(this.e)
+      await waitRequests(request ? [request] : [])
+      await Bot.aigc.memory.clearMemory(this.e.self_id, this.e.user_id, { now: clearedAt })
       await clearPersistentMemory({ scope: "user", event: this.e })
-      logger.info(`用户 ${this.e.user_id} 清除了每日总结与用户画像`)
-      return this.reply("已清除你的记忆（每日总结与用户画像）", true)
+      logger.info(`用户 ${this.e.user_id} 清除了记忆故事与长期便签`)
+      return this.reply("已清除你的记忆（记忆故事与长期便签）", true)
     } catch (err) {
       logger.error(`清除记忆失败: ${err.message}`)
       return this.reply("清除记忆失败，请稍后重试", true)
     }
   }
 
-  /** 从旧到新补齐每日总结 */
+  /** 从旧到新补齐记忆故事 */
   async summarizeMemory() {
     try {
-      const res = await Bot.aigc.memory.summarizeDaily({ config: cfg, provider: Bot.aigc.provider })
-      if (res?.skipped && res.skipped !== "disabled") logger.debug(`每日记忆总结跳过: ${res.skipped}`)
+      const scheduler = Bot.aigc.requestScheduler
+      const res = await Bot.aigc.memory.summarizeDaily({ config: cfg, provider: Bot.aigc.provider, isBusy: sid => !!scheduler?.get?.({ self_id: sid.self_id, user_id: sid.user_id }) })
+      if (res?.skipped && res.skipped !== "disabled") logger.debug(`记忆故事整理跳过: ${res.skipped}`)
     } catch (err) {
-      logger.error(`每日记忆总结失败: ${err.message}`)
+      logger.error(`记忆故事整理失败: ${err.message}`)
     }
   }
 
@@ -118,7 +150,13 @@ export class AigcFallback extends plugin {
       logger.warn(`对话历史清理失败: ${err.message}`)
     }
     const keys = await pruneStats(globalThis.redis, days)
-    if (removed || keys) logger.info(`数据清理: 删除 ${removed} 条超期对话记录、${keys} 个统计键`)
+    let tasks = 0
+    try {
+      tasks = Bot.aigc.worker?.prune?.() || 0
+    } catch (err) {
+      logger.warn(`后台任务清理失败: ${err.message}`)
+    }
+    if (removed || keys || tasks) logger.info(`数据清理: 删除 ${removed} 条超期对话记录、${keys} 个统计键、${tasks} 个后台任务`)
   }
 
   /** 门控与入口：开关/黑白名单/旁听判定 → 交对话服务执行 */

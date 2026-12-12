@@ -76,6 +76,5 @@ test("schedule_task: 参数校验与渐进式注册", async () => {
   assert.match((await registry.execute("schedule_task", { action: "create", prompt: "x" }, { ...ctx, event: undefined })).error, /无法确定当前会话/)
 
   assert.equal(registry.tools.has("schedule_task"), true)
-  assert.equal(registry.isNative("schedule_task"), false)
-  assert.ok(registry.catalog().some(item => item.name === "schedule_task"))
+  assert.ok(registry.getDefinitions().some(item => item.function.name === "schedule_task"))
 })

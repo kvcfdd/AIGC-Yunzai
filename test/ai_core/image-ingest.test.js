@@ -5,7 +5,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import sharp from "sharp"
-import { imageFileToDataUris } from "../../lib/ai_core/media/ingest.js"
+import { imageFileToDataUris, mediaToFile } from "../../lib/ai_core/media/ingest.js"
 import { isAnimatedFrames } from "../../lib/ai_core/media/animated.js"
 
 globalThis.logger = { info() {}, mark() {}, warn() {}, error() {}, debug() {} }
@@ -89,4 +89,9 @@ test("image: 仅宽度超过 1536 时按宽度等比压缩", async () => {
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
+})
+
+test("mediaToFile: 拒绝内网 URL", async () => {
+  await assert.rejects(() => mediaToFile("http://127.0.0.1:1/x.png", { maxBytes: 1024 }), /内网地址/)
+  await assert.rejects(() => mediaToFile("http://localhost:1/x.png", { maxBytes: 1024 }), /内网地址/)
 })

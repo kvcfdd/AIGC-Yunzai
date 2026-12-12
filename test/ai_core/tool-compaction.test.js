@@ -2,20 +2,14 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { collectToolGroups, contextThreshold, CONTEXT_KEEP_TURNS, estimateContextTokens, estimateTextTokens, keepTurnCount, selectToolGroupsForCompaction } from "../../lib/ai_core/core/tool-compaction.js"
 
-test("tool compaction: 普通用户 15/16%，master 落盘 25% / 本轮 65%", () => {
-  assert.equal(contextThreshold({ context_window: 1_000_000 }, false, "persist"), 150_000)
-  assert.equal(contextThreshold({ context_window: 1_000_000 }, false, "inTurn"), 160_000)
-  assert.equal(contextThreshold({ context_window: 1_000_000 }, true, "persist"), 250_000)
-  assert.equal(contextThreshold({ context_window: 1_000_000 }, true, "inTurn"), 650_000)
-  assert.equal(contextThreshold({ context_window: 128_000 }, false), Math.floor(128_000 * 0.16))
-  assert.equal(contextThreshold({ context_window: 128_000 }, true, "persist"), Math.floor(128_000 * 0.25))
-  assert.equal(contextThreshold({ context_window: 128_000 }, true, "inTurn"), Math.floor(128_000 * 0.65))
-  assert.equal(contextThreshold({ context_window: 0 }, false), 0)
-  assert.equal(contextThreshold({}, true), 0)
-  assert.equal(contextThreshold({ context_window: 1000, max_output_tokens: 65536 }, false, "inTurn"), 160, "输出预留不超过半个窗口")
-  assert.equal(contextThreshold({ context_window: 1000, max_output_tokens: 65536 }, true, "persist"), 250)
-  assert.equal(contextThreshold({ context_window: 1000, max_output_tokens: 65536 }, true, "inTurn"), 500)
-  assert.equal(contextThreshold({ context_window: 1000, max_output_tokens: 900 }, true, "inTurn"), 500)
+test("tool compaction: 前台默认 100k，后台默认 600k，可配置", () => {
+  assert.equal(contextThreshold({}), 100_000)
+  assert.equal(contextThreshold({}, "worker"), 600_000)
+  assert.equal(contextThreshold({ aigc: { front_context_window_k: 50 } }), 50_000)
+  assert.equal(contextThreshold({ aigc: { worker: { context_window_k: 300 } } }, "worker"), 300_000)
+  assert.equal(contextThreshold({ aigc: { front_context_window_k: 0.5 } }), 500)
+  assert.equal(contextThreshold({ aigc: { front_context_window_k: 0 } }), 0)
+  assert.equal(contextThreshold({ aigc: { worker: { context_window_k: 0 } } }, "worker"), 0)
   assert.equal(CONTEXT_KEEP_TURNS, 10)
 })
 

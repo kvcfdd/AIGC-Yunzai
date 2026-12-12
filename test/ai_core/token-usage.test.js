@@ -55,6 +55,16 @@ test("token usage: 不同调用类型/用户/群互不合并", () => {
   assert.equal(client.get("aigc:token:2026-11-02:1:main:9:3", "input"), 4)
 })
 
+test("token usage: 旁听不归属触发用户", () => {
+  const client = new FakeRedis()
+  recordTokenUsage({ prompt_tokens: 10 }, "ambient", { event: { self_id: "100", user_id: "200", group_id: "300", _ambient: true }, client, date })
+  recordTokenUsage({ prompt_tokens: 5 }, "multimodal", { event: { self_id: "100", user_id: "200", group_id: "300", _ambient: true }, client, date })
+
+  assert.equal(client.get("aigc:token:2026-11-02:100:ambient:unknown:300", "input"), 10)
+  assert.equal(client.get("aigc:token:2026-11-02:100:multimodal:unknown:300", "input"), 5)
+  assert.equal(client.get("aigc:token:2026-11-02:100:ambient:200:300", "input"), null)
+})
+
 test("token usage: 通过 AsyncLocalStorage 归属事件", async () => {
   const client = new FakeRedis()
   const event = { self_id: "100", user_id: "200", group_id: "300" }

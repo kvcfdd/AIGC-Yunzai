@@ -56,6 +56,7 @@ test("trigger: 群旁听概率与 at 触发", async () => {
   const ambient = await evaluateTrigger({ event: group, scheduler, aigc: { enable: true, proactive_group_chat: { probability: 100 } } })
   assert.equal(ambient.accepted, true)
   assert.equal(ambient.isAmbient, true)
+  assert.match(ambient.userMsg, /^<ambient_notice>\n  本次为后台静默旁听群聊/, "旁听提示直接作为用户消息")
 
   // 50% 概率用 Math.random 打桩验证
   const originalRandom = Math.random
@@ -97,6 +98,7 @@ test("trigger: 群关键词命中触发旁听，概率为 0 也可触发", async
   const hit = await evaluateTrigger({ event: group, scheduler, aigc })
   assert.equal(hit.accepted, true)
   assert.equal(hit.isAmbient, true)
+  assert.match(hit.userMsg, /^<ambient_notice>/)
 })
 
 test("trigger: 群内有进行中的对话时不触发旁听", async () => {
@@ -163,4 +165,51 @@ test("trigger: @ 优先于旁听，群内有进行中请求也照常触发", asy
   assert.equal(at.accepted, true)
   assert.equal(at.isAmbient, false)
   assert.equal(aborted, 1)
+})
+
+test("trigger: 群注入是显式触发，不受旁听概率与群内请求影响", async () => {
+  const injected = {
+    self_id: "1",
+    user_id: "2",
+    isGroup: true,
+    group_id: "g",
+    atBot: true,
+    _injected: true,
+    message: [{ type: "text", text: "<schedule_task>提醒</schedule_task>" }],
+    msg: "<schedule_task>提醒</schedule_task>",
+  }
+  const busyScheduler = { abortAmbient: () => false, hasActive: () => true, lastFinishedAt: () => Date.now() }
+
+  const off = await evaluateTrigger({ event: injected, scheduler: busyScheduler, aigc: { enable: true, proactive_group_chat: { probability: 0 } } })
+  assert.equal(off.accepted, true)
+  assert.equal(off.isAmbient, false)
+  assert.equal(off.userMsg, "<schedule_task>提醒</schedule_task>", "注入正文不能被旁听提示替换")
+
+  const on = await evaluateTrigger({ event: injected, scheduler: busyScheduler, aigc: { enable: true, proactive_group_chat: { probability: 100 } } })
+  assert.equal(on.accepted, true)
+  assert.equal(on.isAmbient, false)
+})
+
+test("trigger: 前缀过滤对群 @ 与旁听路径同样生效", async () => {
+  const groupAt = {
+    self_id: "1",
+    user_id: "2",
+    isGroup: true,
+    group_id: "g",
+    atBot: true,
+    message: [
+      { type: "at", qq: "1" },
+      { type: "text", text: " [自动回复] 你好" },
+    ],
+    msg: " [自动回复] 你好",
+  }
+  const groupAmbient = {
+    ...groupAt,
+    atBot: false,
+    message: [{ type: "text", text: "[自动回复] 芳州你好" }],
+    msg: "[自动回复] 芳州你好",
+  }
+  const aigc = { enable: true, prefix_filter: ["[自动回复]"], proactive_group_chat: { keywords: ["芳州"], probability: 100 } }
+  assert.equal((await evaluateTrigger({ event: groupAt, scheduler, aigc })).accepted, false)
+  assert.equal((await evaluateTrigger({ event: groupAmbient, scheduler, aigc })).accepted, false)
 })

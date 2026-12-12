@@ -72,7 +72,7 @@ test("skills: 后面的根覆盖同名技能", async () => {
   }
 })
 
-test("skills: 技能列表按来源排序并使用 XML 条目", async () => {
+test("skills: 技能列表按名称排序并使用统一 XML 条目", async () => {
   const { skillsListBlock } = await import("../../lib/ai_core/tools/skills/index.js")
   const list = [
     { name: "user-skill", description: "用户技能", source: "user" },
@@ -81,10 +81,29 @@ test("skills: 技能列表按来源排序并使用 XML 条目", async () => {
   ]
   const block = skillsListBlock(list)
   assert.match(block, /<skill name="builtin-skill">内置 &lt;技能&gt; &amp; 说明<\/skill>/)
-  assert.match(block, /<skill name="plugin-skill" plugin="demo">插件技能<\/skill>/)
+  assert.match(block, /<skill name="plugin-skill">插件技能<\/skill>/)
   assert.match(block, /<skill name="user-skill">用户技能<\/skill>/)
-  assert.ok(block.indexOf('name="builtin-skill"') < block.indexOf('name="user-skill"'))
-  assert.ok(block.indexOf('name="user-skill"') < block.indexOf('name="plugin-skill"'))
+  assert.doesNotMatch(block, /plugin=/)
+  assert.ok(block.indexOf('name="builtin-skill"') < block.indexOf('name="plugin-skill"'))
+  assert.ok(block.indexOf('name="plugin-skill"') < block.indexOf('name="user-skill"'))
+})
+
+test("skills: 按配置项选择技能", async () => {
+  const { frontSkillNames, pickSkills, workerSkillNames } = await import("../../lib/ai_core/tools/skills/index.js")
+  const list = [
+    { name: "plugin-skill", source: "plugin:demo" },
+    { name: "builtin-skill", source: "builtin" },
+    { name: "user-skill", source: "user" },
+  ]
+  assert.deepEqual(
+    pickSkills(list, ["plugin-skill", "user-skill"]).map(item => item.name),
+    ["plugin-skill", "user-skill"],
+  )
+  assert.deepEqual(pickSkills(list, []), [])
+  assert.deepEqual(frontSkillNames({ aigc: { front_skills: ["builtin-skill"] } }), ["builtin-skill"])
+  assert.deepEqual(workerSkillNames({ aigc: { worker: { skills: ["user-skill"] } } }), ["user-skill"])
+  assert.deepEqual(frontSkillNames({ aigc: {} }), [])
+  assert.deepEqual(workerSkillNames({ aigc: {} }), [])
 })
 
 test("skills: 内置 skills 目录包含作者技能", async () => {

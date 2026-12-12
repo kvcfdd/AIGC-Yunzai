@@ -13,8 +13,10 @@ import cfg from "../../lib/config/config.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
+const database = new Database(":memory:")
 // 配置模块会启动 chokidar 监听，测试结束后关闭以释放事件循环
 test.after(() => {
+  database.close()
   for (const watcher of Object.values(cfg.watcher || {})) watcher.close?.()
 })
 
@@ -100,19 +102,19 @@ test("knowledge config: 默认值与范围钳制", () => {
 
 test("knowledge auto: 仅主对话自动检索", async () => {
   const config = { aigc: { knowledge: { enable: true, retrieval_mode: "auto" } } }
-  const injected = new SystemPromptBuilder({ event: { _injected: true }, skills: null, config })
+  const injected = new SystemPromptBuilder({ database, event: { _injected: true }, skills: null, config })
   injected.setKnowledgeQuery("测试")
   assert.equal(await injected._buildKnowledgeContext(false), "")
 
-  const ambient = new SystemPromptBuilder({ event: {}, skills: null, config })
+  const ambient = new SystemPromptBuilder({ database, event: {}, skills: null, config })
   ambient.setKnowledgeQuery("测试")
   assert.equal(await ambient._buildKnowledgeContext(true), "")
 
-  const disabled = new SystemPromptBuilder({ event: {}, skills: null, config: { aigc: { knowledge: { enable: false, retrieval_mode: "auto" } } } })
+  const disabled = new SystemPromptBuilder({ database, event: {}, skills: null, config: { aigc: { knowledge: { enable: false, retrieval_mode: "auto" } } } })
   disabled.setKnowledgeQuery("测试")
   assert.equal(await disabled._buildKnowledgeContext(false), "")
 
-  const toolMode = new SystemPromptBuilder({ event: {}, skills: null, config: { aigc: { knowledge: { enable: true, retrieval_mode: "tool" } } } })
+  const toolMode = new SystemPromptBuilder({ database, event: {}, skills: null, config: { aigc: { knowledge: { enable: true, retrieval_mode: "tool" } } } })
   toolMode.setKnowledgeQuery("测试")
   assert.equal(await toolMode._buildKnowledgeContext(false), "")
 })

@@ -1,12 +1,13 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { parseReplyParts, sanitizeVoiceText, stripReplyTags, stripVoiceEmotionTags, toMessageSegments, stripQuotePrefix } from "../../lib/ai_core/output/reply-format.js"
+import { parseReplyParts, sanitizeVoiceText, stripVoiceTags, stripVoiceEmotionTags, toMessageSegments, stripQuotePrefix } from "../../lib/ai_core/output/reply-format.js"
 
 globalThis.segment = { at: qq => ({ type: "at", qq }) }
 globalThis.Bot = { gml: new Map() }
 
-test("output: 废弃 <xix> 分条，标签仅作为残留清除", () => {
-  assert.deepEqual(parseReplyParts("第一条<xix>第二条"), [{ type: "text", text: "第一条第二条" }])
+test("output: 旧版 xix/reply 标签不再特殊处理", () => {
+  assert.deepEqual(parseReplyParts("第一条<xix>第二条"), [{ type: "text", text: "第一条<xix>第二条" }])
+  assert.deepEqual(parseReplyParts("<reply>一</reply>"), [{ type: "text", text: "<reply>一</reply>" }])
   assert.deepEqual(parseReplyParts("单条"), [{ type: "text", text: "单条" }])
   assert.deepEqual(parseReplyParts(""), [])
 })
@@ -36,7 +37,7 @@ test("output: 自动分条字符上限可配置", () => {
 })
 
 test("output: 文字与语音二选一，语音优先", () => {
-  assert.deepEqual(parseReplyParts("文字<voice>语音</voice><xix>末尾"), [{ type: "voice", text: "语音" }])
+  assert.deepEqual(parseReplyParts("文字<voice>语音</voice>末尾"), [{ type: "voice", text: "语音" }])
 })
 
 test("output: 语音一次只发一条", () => {
@@ -56,18 +57,15 @@ test("output: 语音降级文本移除情绪标签", () => {
   assert.deepEqual(parseReplyParts("<voice>{{害羞}}你好</voice>"), [{ type: "voice", text: "{{害羞}}你好" }], "语音可用时保留情绪标签")
 })
 
-test("output: 不再兼容旧版 <reply> 包裹", () => {
-  assert.deepEqual(parseReplyParts("<reply>一</reply><reply>二</reply>"), [{ type: "text", text: "一二" }])
-})
-
-test("output: 残留协议标签不泄漏", () => {
-  assert.equal(stripReplyTags("你好<xix><reply>世界</reply>"), "你好世界")
-  assert.deepEqual(parseReplyParts("<voice></voice><xix>"), [])
+test("output: 只清除残留的 voice 标签", () => {
+  assert.equal(stripVoiceTags("你好<voice>世界</voice>"), "你好世界")
+  assert.equal(stripVoiceTags("你好<xix><reply>世界</reply>"), "你好<xix><reply>世界</reply>")
+  assert.deepEqual(parseReplyParts("<voice></voice><xix>"), [{ type: "text", text: "<xix>" }])
   assert.deepEqual(parseReplyParts("<voice></voice>文字"), [{ type: "text", text: "文字" }])
 })
 
 test("output: 语音文本只清 XML 标签，保留换行与标点", () => {
-  assert.equal(sanitizeVoiceText("<xix>你好。</xix>\n第二行！"), "你好。\n第二行！")
+  assert.equal(sanitizeVoiceText("<tag>你好。</tag>\n第二行！"), "你好。\n第二行！")
   assert.equal(sanitizeVoiceText("第一句。\n\n第二句？"), "第一句。\n\n第二句？", "换行与标点原样保留")
   assert.equal(sanitizeVoiceText("**重点** [笑] 😀"), "**重点** [笑] 😀", "只去标签，其余内容不清理")
   assert.equal(sanitizeVoiceText("a < b\nc > d"), "a < b\nc > d", "孤立尖括号不跨行吞内容")

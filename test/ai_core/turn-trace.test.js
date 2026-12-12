@@ -44,14 +44,14 @@ test("turn-trace: 按顺序逐轮输出思考与工具过程，末尾追加 toke
   assert.doesNotMatch(nodes[3], /key:/)
 })
 
-test("turn-trace: 中间输出为 no_reply 时不转发", () => {
+test("turn-trace: 中间输出为 [NO_REPLY] 时不转发", () => {
   const nodes = buildTurnTrace([
-    { role: "assistant", content: "no_reply", tool_calls: [{ function: { name: "f", arguments: "{}" } }] },
+    { role: "assistant", content: "[NO_REPLY]", tool_calls: [{ function: { name: "f", arguments: "{}" } }] },
     { role: "tool", name: "f", content: "ok" },
     { role: "assistant", content: "done" },
   ])
   assert.doesNotMatch(nodes.join("\n"), /中间输出/)
-  assert.doesNotMatch(nodes.join("\n"), /no_reply/)
+  assert.doesNotMatch(nodes.join("\n"), /\[NO_REPLY\]/)
 })
 
 test("turn-trace: 已即时发送的中间输出不再重复", () => {

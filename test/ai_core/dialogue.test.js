@@ -588,12 +588,12 @@ test("dialogue: 本轮异常结束中止 signal", async () => {
   assert.equal(seen.aborted, true, "异常结束后 signal 被中止")
 })
 
-test("dialogue: no_reply 不发送正文也不转发过程", async () => {
+test("dialogue: [NO_REPLY] 不发送正文也不转发过程", async () => {
   const calls = { sent: [], appended: 0 }
   const provider = {
     async chat() {
       return {
-        content: "no_reply",
+        content: "[NO_REPLY]",
         reasoning_content: "不需要回复",
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, cached_tokens: 0, reasoning_tokens: 0 },
       }
@@ -622,8 +622,8 @@ test("dialogue: no_reply 不发送正文也不转发过程", async () => {
 
   await dialogue.run({ event, userMsg: "hi", isAmbient: false, reply: async (msg, quote) => calls.sent.push({ msg, quote }) })
 
-  assert.equal(calls.appended, 1, "no_reply 仍完整落盘")
-  assert.equal(calls.sent.length, 0, "no_reply 不发送任何消息")
+  assert.equal(calls.appended, 1, "[NO_REPLY] 仍完整落盘")
+  assert.equal(calls.sent.length, 0, "[NO_REPLY] 不发送任何消息")
 })
 
 test("dialogue: 旁听不转发过程", async () => {
@@ -859,11 +859,11 @@ test("dialogue: 旁听触发不打断进行中的对话，也不继承其上下�
 
   const first = dialogue.run({ event: privateEvent, userMsg: "私密内容", isAmbient: false, reply })
   await startedP
-  const ambient = await dialogue.run({ event: groupEvent, userMsg: "[旁听系统触发]", isAmbient: true, reply })
+  const ambient = await dialogue.run({ event: groupEvent, userMsg: "旁听消息", isAmbient: true, reply })
   assert.equal(ambient, false, "旁听触发直接跳过")
   assert.equal(calls, 1, "没有发起旁听请求")
   assert.equal(
-    seen[0].some(m => String(m.content || "").includes("[旁听系统触发]")),
+    seen[0].some(m => String(m.content || "").includes("旁听消息")),
     false,
     "主对话请求未被旁听消息污染",
   )
@@ -1005,7 +1005,7 @@ test("dialogue: 使用 API 返回的输入 token 与摘要上下文", async () =
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model", context_window: 1000 }], model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini" } },
     redis: {},
   })
 
@@ -1057,7 +1057,7 @@ test("dialogue: 轮末压缩在回复之后触发，下一轮先等待压缩", a
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model", context_window: 1000 }], model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], front_context_window_k: 0.5, model_config: "test", adapter: "gemini" } },
     redis: {},
   })
   const event = { self_id: "s", user_id: "post", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
@@ -1105,7 +1105,7 @@ test("dialogue: 落盘期间触发的新对话也等待压缩结束", async () =
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model", context_window: 1000 }], model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], front_context_window_k: 0.5, model_config: "test", adapter: "gemini" } },
     redis: {},
   })
   const event = { self_id: "s", user_id: "barrier", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
@@ -1149,7 +1149,7 @@ test("dialogue: 旁听不写入主会话 token 计数", async () => {
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model", context_window: 1000 }], model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini" } },
     redis: {},
   })
   const event = { self_id: "s", user_id: "ambient", group_id: "g", group_name: "G", isGroup: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
@@ -1188,7 +1188,7 @@ test("dialogue: 轮末压缩不阻塞回复", async () => {
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model", context_window: 1000 }], model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], front_context_window_k: 0.5, model_config: "test", adapter: "gemini" } },
     redis: {},
   })
   const event = { self_id: "s", user_id: "nonblock", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
@@ -1196,4 +1196,86 @@ test("dialogue: 轮末压缩不阻塞回复", async () => {
   await dialogue.run({ event, userMsg: "hi", isAmbient: false, reply: async () => (replied = true) })
   assert.equal(replied, true, "回复不被压缩阻塞")
   release()
+})
+
+test("dialogue: 不同会话的注入消息排队，不跨会话合并", async () => {
+  const calls = { sentA: [], sentB: [], seen: [] }
+  let releaseA
+  const gateA = new Promise(resolve => (releaseA = resolve))
+  let startedA
+  const startedAP = new Promise(resolve => (startedA = resolve))
+  const provider = {
+    async chat(messages) {
+      calls.seen.push(messages)
+      if (messages.some(m => m.content === "A任务")) {
+        startedA()
+        await gateA
+        return { content: "A结果" }
+      }
+      return { content: "B结果" }
+    },
+  }
+  const memory = {
+    sessionKey: () => ({ self_id: "s", user_id: "u" }),
+    getMessages: async () => ({ messages: [], summary: "" }),
+    appendRound: async () => {},
+  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const skills = { list: async () => [], get: async () => null }
+  const dialogue = createDialogue({
+    provider,
+    memory,
+    tools,
+    skills,
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini" } },
+    redis: {},
+  })
+  const mkEvent = (gid, text) => ({ self_id: "s", user_id: "u", group_id: gid, group_name: gid, isGroup: true, message: [{ type: "text", text }], msg: text, sender: { nickname: "U" }, _injected: true, _inject_source: "agent" })
+
+  const first = dialogue.run({ event: mkEvent("gA", "A任务"), userMsg: "A任务", isAmbient: false, reply: async msg => calls.sentA.push(msg) })
+  await startedAP
+  const second = dialogue.run({ event: mkEvent("gB", "B任务"), userMsg: "B任务", isAmbient: false, reply: async msg => calls.sentB.push(msg) })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual(calls.sentB, [], "第二个会话应等待第一个注入结束")
+  releaseA()
+  await Promise.all([first, second])
+
+  assert.deepEqual(calls.sentA, ["A结果"])
+  assert.deepEqual(calls.sentB, ["B结果"])
+  const bMessages = calls.seen.find(messages => messages.some(m => m.content === "B任务"))
+  assert.equal(
+    bMessages.some(m => m.content === "A任务"),
+    false,
+    "B 请求不应携带 A 会话的注入内容",
+  )
+})
+
+test("dialogue: 发送返回 error 时投递标记为未发送", async () => {
+  const provider = {
+    async chat() {
+      return { content: "你好" }
+    },
+  }
+  const memory = {
+    sessionKey: () => ({ self_id: "s", user_id: "u" }),
+    getMessages: async () => ({ messages: [], summary: "" }),
+    appendRound: async () => {},
+  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const skills = { list: async () => [], get: async () => null }
+  const dialogue = createDialogue({
+    provider,
+    memory,
+    tools,
+    skills,
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini" } },
+    redis: {},
+  })
+  const event = { self_id: "s", user_id: "u", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" }, _delivery: { sent: false, error: null } }
+
+  await dialogue.run({ event, userMsg: "hi", isAmbient: false, reply: async () => ({ error: [new Error("send failed")] }) })
+  assert.equal(event._delivery.sent, false)
+  assert.equal(event._delivery.error, "not_sent")
 })

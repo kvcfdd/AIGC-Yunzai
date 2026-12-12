@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { getMaxToolRounds, runToolLoop } from "../../lib/ai_core/core/tool-loop.js"
+import { getMaxToolRounds, runToolLoop, toolRoundStatusBar } from "../../lib/ai_core/core/tool-loop.js"
 import { CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 import { HISTORY_TURN } from "../../lib/ai_core/memory/persist.js"
 
@@ -20,7 +20,7 @@ test("getMaxToolRounds: 默认 30，限制在 2-150", () => {
 
 function services(provider, tools) {
   return {
-    config: { aigc: {} },
+    config: { aigc: { front_context_window_k: 0.5 } },
     memory: {},
     provider,
     tools,
@@ -54,6 +54,28 @@ test("runToolLoop: 纯文本回复", async () => {
   assert.equal(r.type, "text")
   assert.equal(r.res.content, "hi")
   assert.equal(r.localPending.length, 2)
+})
+
+test("runToolLoop: 每轮工具结束后回调快照", async () => {
+  let calls = 0
+  const rounds = []
+  const provider = {
+    async chat() {
+      calls++
+      if (calls === 1) return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "probe", arguments: "{}" } }] }
+      return { content: "done" }
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
+  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools), onRound: snapshot => rounds.push(snapshot) })
+  assert.equal(r.type, "text")
+  assert.equal(rounds.length, 1)
+  const snapshot = rounds[0]
+  assert.equal(snapshot.localPending.at(-1).role, "tool")
+  assert.equal(snapshot.localPending.at(-1).content, "ok")
+  assert.ok(Array.isArray(snapshot.baseMessages))
+  assert.equal(typeof snapshot.historySummary, "string")
+  assert.equal(typeof snapshot.contextTokens, "number")
 })
 
 test("runToolLoop: 工具执行期间被打断则中止本轮", async () => {
@@ -104,12 +126,12 @@ test("runToolLoop: 工具执行中追加的用户消息保持工具之后的真�
     r.localPending.map(m => m.role),
     ["user", "assistant", "tool", "user", "user", "assistant"],
   )
-  assert.match(r.localPending[2][STATUS_BAR], /剩余次数/)
+  assert.equal(r.localPending[2][STATUS_BAR], undefined, "前台工具结果不带轮次状态栏")
   assert.equal(r.localPending[3].content, "追加一")
   assert.equal(r.localPending[4].content, "追加二")
 })
 
-test("runToolLoop: 一轮多个工具调用只有最后一个带状态栏", async () => {
+test("runToolLoop: 前台工具结果不带轮次状态栏", async () => {
   let calls = 0
   const provider = {
     async chat() {
@@ -131,10 +153,84 @@ test("runToolLoop: 一轮多个工具调用只有最后一个带状态栏", asyn
 
   assert.equal(toolMessages.length, 2)
   assert.equal(toolMessages[0][STATUS_BAR], undefined)
-  assert.match(toolMessages[1][STATUS_BAR], /1\/3.*剩余次数: 2/)
+  assert.equal(toolMessages[1][STATUS_BAR], undefined)
 })
 
-test("runToolLoop: 非原生工具直接调用被拒绝并提示 tool_exec", async () => {
+test("runToolLoop: 子代理工具结果带轮次状态栏", async () => {
+  let calls = 0
+  const provider = {
+    async chat() {
+      calls++
+      if (calls === 1) return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] }
+      return { content: "done" }
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
+  const r = await runToolLoop({ ...base, channel: "subagent", maxRounds: 15, provider, tools, toolServices: services(provider, tools) })
+  const toolMessage = r.localPending.find(m => m.role === "tool")
+  assert.match(toolMessage[STATUS_BAR], /1\/15.*剩余次数: 14/)
+})
+
+test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容", async () => {
+  let calls = 0
+  const provider = {
+    async chat(_messages, opts) {
+      calls++
+      if (opts?.tool_choice === "none") return { content: "done" }
+      return { content: "", tool_calls: [{ id: `c${calls}`, function: { name: "f", arguments: "{}" } }] }
+    },
+  }
+  const tools = { getDefinitions: () => [{ type: "function", function: { name: "f" } }], execute: async name => ({ name, result: "ok" }) }
+  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools), maxRounds: 2 })
+  const toolMessages = r.localPending.filter(m => m.role === "tool")
+  assert.equal(toolMessages.length, 2)
+  assert.equal(toolMessages[0][STATUS_BAR], undefined)
+  assert.match(toolMessages[1][STATUS_BAR], /你已达到最大工具调用轮次/)
+  assert.doesNotMatch(toolMessages[1].content, /你已达到最大/)
+})
+
+test("toolRoundStatusBar: 次数显示规则与末轮提示", () => {
+  assert.equal(toolRoundStatusBar("main", 0, 30), "")
+  assert.equal(toolRoundStatusBar("ambient", 0, 30), "")
+  assert.match(toolRoundStatusBar("main", 29, 30), /你已达到最大工具调用轮次 \(30轮\)/)
+  assert.doesNotMatch(toolRoundStatusBar("main", 29, 30), /工具调用轮次:/)
+  assert.match(toolRoundStatusBar("subagent", 0, 15), /1\/15.*剩余次数: 14/)
+  assert.doesNotMatch(toolRoundStatusBar("subagent", 0, 15), /你已达到/)
+  assert.match(toolRoundStatusBar("subagent", 14, 15), /15\/15[\s\S]*你已达到最大工具调用轮次/)
+  assert.equal(toolRoundStatusBar("worker", 0, 50), "", "配置 50 轮不显示次数")
+  assert.match(toolRoundStatusBar("worker", 49, 50), /你已达到最大工具调用轮次 \(50轮\)/)
+  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 50), /工具调用轮次:/)
+  assert.equal(toolRoundStatusBar("worker", 48, 60), "", "第 49 轮之前不显示次数")
+  assert.match(toolRoundStatusBar("worker", 49, 60), /50\/60.*剩余次数: 10/, "第 50 轮开始显示次数")
+  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 60), /你已达到/)
+  assert.match(toolRoundStatusBar("worker", 59, 60), /60\/60[\s\S]*你已达到最大工具调用轮次/)
+})
+
+test("runToolLoop: 参数不是合法 JSON 时不执行工具", async () => {
+  let calls = 0
+  let executed = false
+  const provider = {
+    async chat() {
+      calls++
+      if (calls === 1) return { content: "", finishReason: "tool_calls", tool_calls: [{ id: "c1", function: { name: "probe", arguments: "{" } }] }
+      return { content: "done" }
+    },
+  }
+  const tools = {
+    getDefinitions: () => [{ type: "function", function: { name: "probe", parameters: { type: "object", properties: {} } } }],
+    execute: async () => {
+      executed = true
+      return { result: "ok" }
+    },
+  }
+  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools) })
+  assert.equal(r.type, "text")
+  assert.equal(executed, false)
+  const toolMsg = r.localPending.find(m => m.role === "tool")
+  assert.match(toolMsg.content, /不是合法 JSON/)
+})
+
+test("runToolLoop: 配置允许的工具直接执行", async () => {
   let calls = 0
   let executed = false
   const provider = {
@@ -145,18 +241,16 @@ test("runToolLoop: 非原生工具直接调用被拒绝并提示 tool_exec", asy
     },
   }
   const tools = {
-    getDefinitions: () => [],
-    isNative: () => false,
+    getDefinitions: () => [{ type: "function", function: { name: "web_search", parameters: { type: "object", properties: {} } } }],
     execute: async name => {
       executed = true
       return { name, result: "ok" }
     },
   }
   const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools) })
-  const toolMsg = r.localPending.find(m => m.role === "tool")
 
-  assert.equal(executed, false)
-  assert.match(toolMsg.content, /tool_exec/)
+  assert.equal(executed, true)
+  assert.equal(r.type, "text")
 })
 
 test("runToolLoop: Anthropic 追加消息也保持真实顺序，由适配器合并", async () => {
@@ -286,7 +380,7 @@ test("runToolLoop: 工具调用后回复", async () => {
   assert.equal(r.localPending[2].role, "tool")
   assert.equal(r.localPending[2].content, "tool-ok")
   assert.equal(r.localPending[2].time, undefined, "tool 不写时间")
-  assert.match(r.localPending[2][STATUS_BAR], /1\/3.*剩余次数: 2/, "最后一个工具结果带状态栏")
+  assert.equal(r.localPending[2][STATUS_BAR], undefined, "前台最后一个工具结果也不带状态栏")
   assert.equal(r.localPending[3].content, "done")
 })
 
@@ -477,6 +571,25 @@ test("runToolLoop: 轮次用尽后强制文本回复", async () => {
   assert.equal(r.localPending[r.localPending.length - 1].content, "final")
 })
 
+test("runToolLoop: 强制最终回复剥离引用前缀并同步落盘", async () => {
+  let calls = 0
+  const provider = {
+    async chat() {
+      calls++
+      if (calls === 1) return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "echo", arguments: "{}" } }] }
+      return { content: "[引用 10086] 你好" }
+    },
+  }
+  const tools = {
+    getDefinitions: () => [{ type: "function", function: { name: "echo" } }],
+    execute: async name => ({ name, result: "ok" }),
+  }
+  const r = await runToolLoop({ ...base, provider, tools, maxRounds: 1, toolServices: services(provider, tools) })
+  assert.equal(r.type, "final")
+  assert.equal(r.res.content, "你好")
+  assert.equal(r.localPending[r.localPending.length - 1].content, "你好", "落盘内容与发送内容一致")
+})
+
 test("runToolLoop: carry 与当前输入只有最后一条 user 保留当前轮标记", async () => {
   let seen
   const provider = {
@@ -541,7 +654,7 @@ test("runToolLoop: 主对话纯上下文超阈值时摘要旧工具调用", asyn
     execute: async name => ({ name, result: "你".repeat(10000) }),
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
 
   const r = await runToolLoop({
     ...base,
@@ -549,8 +662,7 @@ test("runToolLoop: 主对话纯上下文超阈值时摘要旧工具调用", asyn
     tools,
     toolServices: svc,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: true },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -582,7 +694,7 @@ test("runToolLoop: 本轮工具摘要失败时保留原始工具链", async () =
     execute: async name => ({ name, result: "你".repeat(10000) }),
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
 
   const r = await runToolLoop({
     ...base,
@@ -590,8 +702,7 @@ test("runToolLoop: 本轮工具摘要失败时保留原始工具链", async () =
     tools,
     toolServices: svc,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -612,12 +723,12 @@ test("runToolLoop: 轮末压缩按 1/10（至少 3 轮）保留最近轮次并�
     async chat(messages, opts) {
       calls.push({ messages, opts })
       if (!opts?.tools) return { content: "历史摘要" }
-      return { content: "done", usage: { prompt_tokens: 500 } }
+      return { content: "done", usage: { prompt_tokens: 100_000 } }
     },
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
     saveContextHistory: async (_s, _u, messages, summary) => {
       saved.push({ messages, summary })
@@ -634,8 +745,7 @@ test("runToolLoop: 轮末压缩按 1/10（至少 3 轮）保留最近轮次并�
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -653,99 +763,7 @@ test("runToolLoop: 轮末压缩按 1/10（至少 3 轮）保留最近轮次并�
   )
 })
 
-test("runToolLoop: 轮次达到上限时轮末压缩，即使 token 未超阈值也保留最近 10 轮", async () => {
-  const calls = []
-  const saved = []
-  const provider = {
-    async chat(messages, opts) {
-      calls.push({ messages, opts })
-      if (!opts?.tools) return { content: "历史摘要" }
-      return { content: "done", usage: { prompt_tokens: 100 } }
-    },
-  }
-  const tools = { getDefinitions: () => [], execute: async () => ({}) }
-  const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
-  svc.memory = {
-    saveContextHistory: async (_s, _u, messages, summary) => {
-      saved.push({ messages, summary })
-      return true
-    },
-    setSessionTokens: () => {},
-  }
-  const history = Array.from({ length: 29 }, (_, i) => ({ role: "user", content: `第${i + 1}轮`, [HISTORY_TURN]: i + 1 }))
-
-  const r = await runToolLoop({
-    ...base,
-    provider,
-    tools,
-    toolServices: svc,
-    history,
-    maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000000, max_output_tokens: 1000 },
-    contextCompaction: { isMaster: false },
-  })
-
-  assert.equal(r.type, "text")
-  assert.equal(calls.length, 1, "token 远低于阈值，请求前不压缩")
-  assert.equal(saved.length, 0)
-
-  await r.deferredCompact()
-
-  assert.equal(saved.length, 1, "历史 29 轮加本轮达到 30 轮，轮末触发压缩")
-  assert.equal(saved[0].summary, "历史摘要")
-  const contents = saved[0].messages.map(m => m.content)
-  assert.equal(contents.length, 11, "保留最近 9 轮历史加本轮 2 条消息")
-  assert.equal(contents[0], "第21轮")
-  assert.equal(contents[8], "第29轮")
-  assert.ok(!contents.includes("第20轮"), "更早轮次已归档")
-})
-
-test("runToolLoop: 历史轮数达到上限时请求前压缩，保留最近 10 轮", async () => {
-  const calls = []
-  const saved = []
-  const provider = {
-    async chat(messages, opts) {
-      calls.push({ messages, opts })
-      if (!opts?.tools) return { content: "历史摘要" }
-      return { content: "done", usage: { prompt_tokens: 100 } }
-    },
-  }
-  const tools = { getDefinitions: () => [], execute: async () => ({}) }
-  const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
-  svc.memory = {
-    saveContextHistory: async (_s, _u, messages, summary) => {
-      saved.push({ messages, summary })
-      return true
-    },
-    setSessionTokens: () => {},
-  }
-  const history = Array.from({ length: 30 }, (_, i) => ({ role: "user", content: `第${i + 1}轮`, [HISTORY_TURN]: i + 1 }))
-
-  const r = await runToolLoop({
-    ...base,
-    provider,
-    tools,
-    toolServices: svc,
-    history,
-    maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000000, max_output_tokens: 1000 },
-    contextCompaction: { isMaster: false },
-  })
-
-  assert.equal(r.type, "text")
-  assert.equal(saved.length, 1, "请求前按轮次上限压缩并落盘")
-  assert.equal(saved[0].summary, "历史摘要")
-  assert.equal(saved[0].messages.length, 9, "保留最近 9 轮历史，本轮随后由落盘追加")
-  assert.equal(saved[0].messages[0].content, "第22轮")
-  const mainCall = calls.find(c => c.opts?.tools)
-  const kept = mainCall.messages.filter(m => m.role === "user" && String(m.content).includes("轮"))
-  assert.equal(kept.length, 9, "本轮请求只携带最近 9 轮历史加当前输入")
-  assert.ok(!mainCall.messages.some(m => String(m.content).includes("第21轮")), "更早轮次已归档")
-})
-
-test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
+test("runToolLoop: 前台本轮达到 100k 才压缩并继续", async () => {
   const calls = []
   const saved = []
   let modelCall = 0
@@ -755,9 +773,9 @@ test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
       if (!opts?.tools) return { content: "历史摘要" }
       modelCall++
       if (modelCall === 1) {
-        return { content: "", usage: { prompt_tokens: 800 }, tool_calls: [{ id: "c1", type: "function", function: { name: "noop", arguments: "{}" } }] }
+        return { content: "", usage: { prompt_tokens: 100_000 }, tool_calls: [{ id: "c1", type: "function", function: { name: "noop", arguments: "{}" } }] }
       }
-      return { content: "done", usage: { prompt_tokens: 800 } }
+      return { content: "done", usage: { prompt_tokens: 100_000 } }
     },
   }
   const tools = {
@@ -765,7 +783,8 @@ test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
     execute: async name => ({ name, result: "ok" }),
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc.front_context_window_k = 100
   svc.memory = {
     getSessionTokens: () => 0,
     setSessionTokens: () => {},
@@ -783,12 +802,11 @@ test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
     toolServices: svc,
     history,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: true },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
-  assert.ok(saved.length >= 1, "80% 达到本轮 70% 阈值，请求前压缩并落盘")
+  assert.ok(saved.length >= 1, "达到本轮 100k 阈值，请求前压缩并落盘")
   const secondCall = calls.filter(c => c.opts?.tools)[1]
   assert.ok(
     secondCall.messages.some(m => m.role === "user" && m.content.includes("<context_summary>")),
@@ -796,27 +814,20 @@ test("runToolLoop: master 本轮达到 70% 才压缩并继续", async () => {
   )
 })
 
-test("runToolLoop: master 本轮未到 70% 不压缩，轮末按 30% 压缩", async () => {
+test("runToolLoop: 前台未到阈值时轮内不压缩，轮末达到阈值再压缩", async () => {
   const calls = []
   const saved = []
-  let modelCall = 0
   const provider = {
     async chat(messages, opts) {
       calls.push({ messages, opts })
       if (!opts?.tools) return { content: "历史摘要" }
-      modelCall++
-      if (modelCall === 1) {
-        return { content: "", usage: { prompt_tokens: 500 }, tool_calls: [{ id: "c1", type: "function", function: { name: "noop", arguments: "{}" } }] }
-      }
-      return { content: "done", usage: { prompt_tokens: 500 } }
+      return { content: "done", usage: { prompt_tokens: 100_000 } }
     },
   }
-  const tools = {
-    getDefinitions: () => [{ type: "function", function: { name: "noop", description: "noop", parameters: { type: "object", properties: {} } } }],
-    execute: async name => ({ name, result: "ok" }),
-  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc.front_context_window_k = 100
   svc.memory = {
     getSessionTokens: () => 0,
     setSessionTokens: () => {},
@@ -834,17 +845,16 @@ test("runToolLoop: master 本轮未到 70% 不压缩，轮末按 30% 压缩", as
     toolServices: svc,
     history,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: true },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
-  assert.equal(calls.filter(c => !c.opts?.tools).length, 0, "50% 未达本轮 70% 阈值，请求前不压缩")
+  assert.equal(calls.filter(c => !c.opts?.tools).length, 0, "首轮请求前未达阈值，不压缩")
   assert.equal(saved.length, 0, "轮内不落盘压缩")
   await r.deferredCompact()
   assert.ok(
     calls.some(c => !c.opts?.tools),
-    "轮末达到 30% 阈值触发压缩",
+    "轮末达到 100k 阈值触发压缩",
   )
   assert.ok(saved.length >= 1)
 })
@@ -861,7 +871,7 @@ test("runToolLoop: 历史不足保留轮数时轮末只保留当前轮并摘要�
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
     saveContextHistory: async (_s, _u, messages, summary) => {
       saved.push({ messages, summary })
@@ -885,8 +895,7 @@ test("runToolLoop: 历史不足保留轮数时轮末只保留当前轮并摘要�
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -929,7 +938,7 @@ test("runToolLoop: 工具结果追加后按增量计数触发压缩", async () =
     execute: async name => ({ name, result: "你".repeat(10000) }),
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
 
   const r = await runToolLoop({
     ...base,
@@ -937,8 +946,7 @@ test("runToolLoop: 工具结果追加后按增量计数触发压缩", async () =
     tools,
     toolServices: svc,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -971,8 +979,7 @@ test("runToolLoop: 子代理禁用主会话 token 计数", async () => {
     provider,
     tools,
     toolServices: svc,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: true, trackSession: false },
+    contextCompaction: { trackSession: false },
   })
   assert.equal(r.type, "text")
   assert.equal(writes.length, 0, "子代理不能读取/覆盖用户主对话的会话计数")
@@ -990,7 +997,7 @@ test("runToolLoop: 首次/重启后根据已加载历史触发压缩", async () 
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
     getSessionTokens: () => 0,
     setSessionTokens: () => {},
@@ -999,7 +1006,7 @@ test("runToolLoop: 首次/重启后根据已加载历史触发压缩", async () 
       return true
     },
   }
-  const history = Array.from({ length: 12 }, (_, i) => ({ role: "user", content: `第${i + 1}轮${"你".repeat(100)}`, [HISTORY_TURN]: i + 1 }))
+  const history = Array.from({ length: 12 }, (_, i) => ({ role: "user", content: `第${i + 1}轮${"你".repeat(400)}`, [HISTORY_TURN]: i + 1 }))
   const r = await runToolLoop({
     ...base,
     provider,
@@ -1007,8 +1014,7 @@ test("runToolLoop: 首次/重启后根据已加载历史触发压缩", async () 
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
   assert.equal(r.type, "text")
   const mainCall = calls.find(c => c.opts?.tools)
@@ -1030,9 +1036,9 @@ test("runToolLoop: 上一轮基线超阈值时首轮请求前压缩", async () =
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
-    getSessionTokens: () => 500,
+    getSessionTokens: () => 1000,
     setSessionTokens: () => {},
     saveContextHistory: async (...args) => {
       saved.push(args)
@@ -1048,8 +1054,7 @@ test("runToolLoop: 上一轮基线超阈值时首轮请求前压缩", async () =
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -1092,7 +1097,7 @@ test("runToolLoop: 中途压缩后中断时完整工具记录仍可恢复", asyn
     },
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = { getSessionTokens: () => 0, setSessionTokens: () => {} }
   const originalAbort = controller.abort.bind(controller)
   abort = () => originalAbort()
@@ -1104,8 +1109,7 @@ test("runToolLoop: 中途压缩后中断时完整工具记录仍可恢复", asyn
       tools,
       toolServices: svc,
       maxRounds: 3,
-      modelConfig: { ...base.modelConfig, context_window: 1000 },
-      contextCompaction: { isMaster: false },
+      contextCompaction: {},
       runtime,
       signal: controller.signal,
     }),
@@ -1133,9 +1137,9 @@ test("runToolLoop: 压缩期间追加的用户消息并入下一次请求", asyn
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
-    getSessionTokens: () => 500,
+    getSessionTokens: () => 1000,
     setSessionTokens: () => {},
     saveContextHistory: async () => true,
   }
@@ -1148,8 +1152,7 @@ test("runToolLoop: 压缩期间追加的用户消息并入下一次请求", asyn
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
     runtime,
   })
 
@@ -1165,12 +1168,12 @@ test("runToolLoop: 轮末压缩落盘失败时保留触发值供下一轮重试"
   const provider = {
     async chat(messages, opts) {
       if (!opts?.tools) return { content: "历史摘要" }
-      return { content: "done", usage: { prompt_tokens: 500 } }
+      return { content: "done", usage: { prompt_tokens: 1000 } }
     },
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
     saveContextHistory: async () => false,
     setSessionTokens: (_s, _u, value) => tokens.push(value),
@@ -1184,8 +1187,7 @@ test("runToolLoop: 轮末压缩落盘失败时保留触发值供下一轮重试"
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -1207,9 +1209,9 @@ test("runToolLoop: 历史摘要中的同名标签被中和，不提前闭合包�
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   svc.memory = {
-    getSessionTokens: () => 500,
+    getSessionTokens: () => 1000,
     setSessionTokens: () => {},
     saveContextHistory: async () => true,
   }
@@ -1221,8 +1223,7 @@ test("runToolLoop: 历史摘要中的同名标签被中和，不提前闭合包�
     toolServices: svc,
     history,
     maxRounds: 2,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -1253,15 +1254,14 @@ test("runToolLoop: 工具组摘要中的同名标签被中和，不提前闭合�
     execute: async name => ({ name, result: "你".repeat(10000) }),
   }
   const svc = services(provider, tools)
-  svc.config.aigc = { model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
   const r = await runToolLoop({
     ...base,
     provider,
     tools,
     toolServices: svc,
     maxRounds: 3,
-    modelConfig: { ...base.modelConfig, context_window: 1000 },
-    contextCompaction: { isMaster: false },
+    contextCompaction: {},
   })
 
   assert.equal(r.type, "text")
@@ -1273,4 +1273,45 @@ test("runToolLoop: 工具组摘要中的同名标签被中和，不提前闭合�
   assert.equal((summaryMsg.content.match(/<\/tool_call_summary>/g) || []).length, 1, "只有外层包裹的闭合标签")
   assert.ok(summaryMsg.content.includes("&lt;/tool_call_summary><injected>"))
   assert.equal(summaryMsg.pre_sanitized, true)
+})
+
+test("runToolLoop: persistPending 压缩落盘保留当前轮", async () => {
+  const saved = []
+  const provider = {
+    async chat(_messages, opts) {
+      if (opts?.channel === "memory") return { content: "摘要" }
+      return { content: "done" }
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const svc = services(provider, tools)
+  svc.config.aigc = { ...svc.config.aigc, model_config: "m", models: [{ name: "m", model: "x" }] }
+  svc.memory = {
+    getSessionTokens: () => 1000,
+    saveContextHistory: async (_s, _u, messages, summary) => {
+      saved.push({ messages, summary })
+      return true
+    },
+    setSessionTokens: () => {},
+  }
+  const history = Array.from({ length: 31 }, (_, i) => ({ role: "user", content: `第${i + 1}轮`, [HISTORY_TURN]: i + 1 }))
+  const current = { role: "user", content: "当前轮" }
+
+  const r = await runToolLoop({
+    ...base,
+    provider,
+    tools,
+    toolServices: svc,
+    history,
+    userMessages: [current],
+    maxRounds: 2,
+    contextCompaction: { persistPending: true },
+  })
+
+  assert.equal(r.type, "text")
+  assert.ok(saved.length, "应触发压缩落盘")
+  assert.ok(
+    saved.some(item => item.messages.some(m => m.content === "当前轮")),
+    "压缩落盘必须包含当前轮",
+  )
 })

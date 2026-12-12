@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { NATIVE_TOOLS, ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
+import { ToolRegistry, mountedTools } from "../../lib/ai_core/tools/tool-registry.js"
 
 test("ToolRegistry: 注册、导出定义、执行与异常", async () => {
   const r = new ToolRegistry()
@@ -26,9 +26,9 @@ test("ToolRegistry: 注册、导出定义、执行与异常", async () => {
   assert.equal(r.tools.has("bad"), false)
 })
 
-test("ToolRegistry: 默认清单直接挂载，其余工具渐进式", () => {
+test("ToolRegistry: 所有启用工具都直接挂载", () => {
   const r = new ToolRegistry()
-  for (const name of NATIVE_TOOLS) r.register({ name, execute: async () => "" })
+  r.register({ name: "read", execute: async () => "" })
   r.register({ name: "extra", description: "extra", execute: async () => "" })
 
   assert.deepEqual(
@@ -36,14 +36,22 @@ test("ToolRegistry: 默认清单直接挂载，其余工具渐进式", () => {
       .getDefinitions()
       .map(item => item.function.name)
       .sort(),
-    [...NATIVE_TOOLS].sort(),
+    ["extra", "read"],
   )
-  assert.equal(r.isNative("extra"), false)
-  assert.equal(
-    r.getDefinitions().some(item => item.function.name === "extra"),
-    false,
+  assert.deepEqual(
+    r.list().map(item => item.name),
+    ["extra", "read"],
   )
-  assert.ok(r.catalog().some(item => item.name === "extra"))
+})
+
+test("ToolRegistry: 自动挂载工具不进入选择列表", () => {
+  const r = new ToolRegistry()
+  for (const name of ["skill", "subagent", "worker_task", "read"]) r.register({ name, execute: async () => "" })
+
+  assert.deepEqual(
+    r.list().map(item => item.name),
+    ["read"],
+  )
 })
 
 test("ToolRegistry: master-only 工具对所有人可见，仅 master 可执行", async () => {
@@ -56,6 +64,90 @@ test("ToolRegistry: master-only 工具对所有人可见，仅 master 可执行"
   )
   assert.match((await r.execute("pwsh", {}, { event: { isMaster: false } })).error, /未经授权/)
   assert.deepEqual(await r.execute("pwsh", {}, { event: { isMaster: true } }), { name: "pwsh", result: "ok" })
+})
+
+test("ToolRegistry: 后台不加载也不执行需要会话环境的工具", async () => {
+  const r = new ToolRegistry()
+  r.register({ name: "session_tool", requiresSession: true, execute: async () => "session" })
+  r.register({ name: "plain_tool", execute: async () => "plain" })
+
+  assert.equal(
+    r.getDefinitions(null, { worker: true }).some(d => d.function.name === "session_tool"),
+    false,
+  )
+  assert.equal(
+    r.getDefinitions(null, { worker: false }).some(d => d.function.name === "session_tool"),
+    true,
+  )
+  assert.equal(r.list().find(item => item.name === "session_tool")?.requiresSession, true)
+  assert.match((await r.execute("session_tool", {}, { workerState: {} })).error, /需要会话环境/)
+  assert.deepEqual(await r.execute("session_tool", {}), { name: "session_tool", result: "session" })
+  assert.deepEqual(await r.execute("plain_tool", {}, { workerState: {} }), { name: "plain_tool", result: "plain" })
+})
+
+test("ToolRegistry: requiresWorker 工具只对后台可见", async () => {
+  const r = new ToolRegistry()
+  r.register({ name: "worker_finish", requiresWorker: true, execute: async () => "done" })
+  r.register({ name: "plain_tool", execute: async () => "plain" })
+
+  assert.equal(
+    r.getDefinitions(null, { worker: false }).some(d => d.function.name === "worker_finish"),
+    false,
+  )
+  assert.equal(
+    r.getDefinitions(null, { worker: true }).some(d => d.function.name === "worker_finish"),
+    true,
+  )
+  assert.equal(
+    r.list().some(item => item.name === "worker_finish"),
+    false,
+  )
+  assert.match((await r.execute("worker_finish", {}, {})).error, /仅后台任务可用/)
+  assert.deepEqual(await r.execute("worker_finish", {}, { workerState: {} }), { name: "worker_finish", result: "done" })
+})
+
+test("ToolRegistry: 后台允许 MCP，拒绝插件工具", async () => {
+  const r = new ToolRegistry()
+  r.register({ name: "read", source: "builtin", description: "内置 read", execute: async () => "builtin" })
+  r.register({ name: "plugin_read", source: "plugin:demo", description: "插件工具", execute: async () => "plugin" })
+  r.register({ name: "mcp_demo", source: "mcp:demo", description: "MCP", execute: async () => "mcp" })
+
+  const workerDefs = r.getDefinitions(null, { worker: true }).map(d => d.function.name)
+  assert.ok(workerDefs.includes("read"))
+  assert.ok(workerDefs.includes("mcp_demo"))
+  assert.ok(!workerDefs.includes("plugin_read"))
+  assert.ok(r.list().some(item => item.name === "plugin_read" && item.source === "plugin:demo"))
+  assert.deepEqual(await r.execute("read", {}, { workerState: {} }), { name: "read", result: "builtin" })
+  assert.match((await r.execute("plugin_read", {}, { workerState: {} })).error, /当前不可用/)
+  assert.deepEqual(await r.execute("plugin_read", {}), { name: "plugin_read", result: "plugin" })
+  assert.deepEqual(await r.execute("mcp_demo", {}, { workerState: {} }), { name: "mcp_demo", result: "mcp" })
+})
+
+test("ToolRegistry: mounted 汇总实际可见工具与能力", () => {
+  const r = new ToolRegistry()
+  r.register({ name: "read", capabilities: ["workspace"], execute: async () => "" })
+  r.register({ name: "write", capabilities: ["workspace", "workspace_write"], execute: async () => "" })
+  r.register({ name: "disabled", capabilities: ["workspace"], execute: async () => "" }, { enabled: () => false })
+  r.register({ name: "plugin_tool", capabilities: ["workspace_write"], source: "plugin:demo", execute: async () => "" })
+  r.register({ name: "mcp_tool", source: "mcp:demo", execute: async () => "" })
+  r.register({ name: "session_tool", requiresSession: true, execute: async () => "" })
+
+  const all = mountedTools(r)
+  assert.deepEqual([...all.names].sort(), ["mcp_tool", "plugin_tool", "read", "session_tool", "write"])
+  assert.ok(all.capabilities.has("workspace"))
+  assert.ok(all.capabilities.has("workspace_write"))
+  assert.equal(all.hasSession, true)
+
+  const worker = mountedTools(r, null, { worker: true })
+  assert.equal(worker.names.has("plugin_tool"), false)
+  assert.equal(worker.names.has("session_tool"), false)
+  assert.equal(worker.names.has("read"), true)
+  assert.equal(worker.names.has("mcp_tool"), true)
+  assert.equal(worker.hasSession, false)
+
+  const denied = mountedTools(r, { allows: name => name !== "read" })
+  assert.equal(denied.names.has("read"), false)
+  assert.equal(denied.names.has("write"), true)
 })
 
 test("ToolRegistry: enabled 开关", async () => {

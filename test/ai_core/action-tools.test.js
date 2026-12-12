@@ -36,6 +36,52 @@ test("action tools: web_fetch 支持 http/playwright", () => {
   assert.deepEqual(def.parameters.required, ["url"])
 })
 
+test("action tools: media_load 只加载媒体，不接受文件类型", async () => {
+  const dir = await tempDir()
+  const file = path.join(dir, "note.txt")
+  await fs.writeFile(file, "hello", "utf8")
+  try {
+    const def = registry.tools.get("media_load")
+    assert.deepEqual(def.parameters.properties.type.enum, ["image", "video", "audio"])
+    const r = await registry.execute("media_load", { source: relPath(file), type: "file" }, master)
+    assert.match(r.result, /不支持文件类型/)
+    const auto = await registry.execute("media_load", { source: relPath(file) }, master)
+    assert.match(auto.result, /不支持文件类型/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: 同一文件的并行编辑串行执行", async () => {
+  const dir = await tempDir()
+  const file = path.join(dir, "parallel-edit.txt")
+  const lines = Array.from({ length: 20 }, (_, i) => `line_${i}_end`)
+  await fs.writeFile(file, lines.join("\n"), "utf8")
+  try {
+    const results = await Promise.all(lines.map((line, i) => registry.execute("edit", { file_path: relPath(file), old_string: line, new_string: `changed_${i}_end` }, master)))
+    for (const item of results) assert.equal(item.error, undefined)
+    const content = await fs.readFile(file, "utf8")
+    for (let i = 0; i < lines.length; i++) assert.match(content, new RegExp(`changed_${i}_end`))
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: media 需要会话环境，media_load 不需要", () => {
+  assert.equal(registry.list().find(item => item.name === "media")?.requiresSession, true)
+  assert.equal(registry.list().find(item => item.name === "media_load")?.requiresSession, false)
+})
+
+test("action tools: 后台屏蔽记忆、用户级与定时任务工具", async () => {
+  const names = ["memory_search", "memory_read", "memory_update", "user_info", "block_user", "schedule_task"]
+  const workerDefs = registry.getDefinitions(null, { worker: true }).map(def => def.function.name)
+  for (const name of names) {
+    assert.equal(registry.list().find(item => item.name === name)?.requiresSession, true, `${name} 需要会话环境`)
+    assert.equal(workerDefs.includes(name), false, `${name} 不下发给后台`)
+    assert.match((await registry.execute(name, {}, { workerState: {} })).error, /需要会话环境/, `${name} 后台执行被拒绝`)
+  }
+})
+
 test("action tools: media 非管理员仅允许白名单本地路径", async () => {
   const def = registry.getDefinitions().find(d => d.function.name === "media")
   assert.deepEqual(def.function.parameters.properties.action.enum, ["load", "send"])
@@ -52,7 +98,7 @@ test("action tools: media 非管理员仅允许白名单本地路径", async () 
   }
 })
 
-test("action tools: skill 可读取任意技能", async () => {
+test("action tools: skill 按配置读取技能", async () => {
   const dir = await tempDir()
   const skillDir = path.join(dir, "secret")
   await fs.mkdir(skillDir, { recursive: true })
@@ -60,9 +106,11 @@ test("action tools: skill 可读取任意技能", async () => {
   const skills = new SkillStore(dir)
   try {
     for (const isMaster of [false, true]) {
-      const r = await registry.execute("skill", { skill_name: "secret" }, { skills, event: { isMaster } })
+      const r = await registry.execute("skill", { skill_name: "secret" }, { skills, event: { isMaster }, config: { aigc: { front_skills: ["secret"] } } })
       assert.match(r.result, /secret body/)
     }
+    const denied = await registry.execute("skill", { skill_name: "secret" }, { skills, event: { isMaster: true } })
+    assert.match(denied.result, /未在前台技能列表中启用/)
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

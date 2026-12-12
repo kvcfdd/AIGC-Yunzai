@@ -51,6 +51,5 @@ test("interact_user: 未知动作与渐进式注册", async () => {
   const { ctx } = makeCtx()
   assert.match((await registry.execute("interact_user", { action: "nope" }, ctx)).error, /未知的互动/)
   assert.equal(registry.tools.has("interact_user"), true)
-  assert.equal(registry.isNative("interact_user"), false)
-  assert.ok(registry.catalog().some(item => item.name === "interact_user"))
+  assert.ok(registry.getDefinitions().some(item => item.function.name === "interact_user"))
 })

@@ -165,25 +165,25 @@ test("usersWithMessagesPage 按会话游标分页", () => {
   db.close()
 })
 
-test("clearAllSummaries 重建后 FTS 仍可用且自增 id 不复用", async () => {
+test("clearAllStories 重建后 FTS 仍可用且自增 id 不复用", async () => {
   const db = new Database(":memory:")
   summaryStore.ensureSchema(db)
-  const ftsMatches = term => db.prepare("SELECT count(*) AS n FROM aigc_memory_day_fts WHERE aigc_memory_day_fts MATCH ?").get(`"${term}"`).n
-  const old = summaryStore.insertSummary(db, { sid, day: "2026-11-01", summary: "用户喜欢喝奶茶" })
-  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01")?.summary, "用户喜欢喝奶茶")
+  const ftsMatches = term => db.prepare("SELECT count(*) AS n FROM aigc_memory_story_fts WHERE aigc_memory_story_fts MATCH ?").get(`"${term}"`).n
+  const [old] = summaryStore.insertStories(db, { sid, day: "2026-11-01", stories: [{ summary: "用户喜欢喝奶茶" }] })
+  assert.equal(summaryStore.getStories(db, sid, "2026-11-01")[0]?.summary, "用户喜欢喝奶茶")
   // 3 字以上才会走 FTS 分支，2 字查询只覆盖 LIKE
-  assert.equal((await summaryStore.searchSummaries(sid, "喝奶茶", { database: db, config: noEmbed })).length, 1)
+  assert.equal((await summaryStore.searchStories(sid, "喝奶茶", { database: db, config: noEmbed })).length, 1)
   assert.equal(ftsMatches("喝奶茶"), 1, "写入后触发器维护了 FTS 索引")
 
-  assert.equal(await summaryStore.clearAllSummaries({ database: db }), 1)
-  assert.equal(summaryStore.getSummary(db, sid, "2026-11-01"), null)
-  assert.equal((await summaryStore.searchSummaries(sid, "喝奶茶", { database: db, config: noEmbed })).length, 0)
+  assert.equal(await summaryStore.clearAllStories({ database: db }), 1)
+  assert.equal(summaryStore.getStories(db, sid, "2026-11-01").length, 0)
+  assert.equal((await summaryStore.searchStories(sid, "喝奶茶", { database: db, config: noEmbed })).length, 0)
   assert.equal(ftsMatches("喝奶茶"), 0, "清理后旧索引不再命中")
 
   // 重建后触发器与索引要能继续工作，且 id 保持单调
-  const fresh = summaryStore.insertSummary(db, { sid, day: "2026-11-02", summary: "用户改喝咖啡" })
+  const [fresh] = summaryStore.insertStories(db, { sid, day: "2026-11-02", stories: [{ summary: "用户改喝咖啡" }] })
   assert.ok(Number(fresh.id) > Number(old.id), "重建后自增 id 不应从 1 重来")
-  assert.equal((await summaryStore.searchSummaries(sid, "喝咖啡", { database: db, config: noEmbed })).length, 1)
+  assert.equal((await summaryStore.searchStories(sid, "喝咖啡", { database: db, config: noEmbed })).length, 1)
   assert.equal(ftsMatches("喝咖啡"), 1, "重建后的触发器继续维护索引")
   db.close()
 })

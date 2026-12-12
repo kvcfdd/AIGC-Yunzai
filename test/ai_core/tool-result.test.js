@@ -29,3 +29,10 @@ test("normalizeToolResult: 文件没有正文时使用默认提示", () => {
   assert.equal(r.content, "文件获取成功")
   assert.deepEqual(r.file_paths, ["/tmp/a.txt"])
 })
+
+test("normalizeToolResult: 空媒体数组不覆盖正文", () => {
+  const r = normalizeToolResult({ images: [], file_paths: [], text: "没有媒体" })
+  assert.equal(r.content, "没有媒体")
+  assert.deepEqual(r.images, [])
+  assert.deepEqual(r.file_paths, [])
+})

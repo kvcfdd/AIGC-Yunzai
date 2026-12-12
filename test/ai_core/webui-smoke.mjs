@@ -1,8 +1,16 @@
 import express from "express"
+import assert from "node:assert/strict"
 import os from "node:os"
 import path from "node:path"
+import Database from "better-sqlite3"
 import { chromium } from "playwright"
 import { registerWebUI } from "../../lib/webui/index.js"
+import { addNote } from "../../lib/ai_core/memory/note-store.js"
+import { insertStories } from "../../lib/ai_core/memory/summary-store.js"
+
+const database = new Database(":memory:")
+addNote(database, { selfId: "123456", scope: "user", ownerId: "111", content: "喜欢简洁回答", category: "preference" })
+insertStories(database, { sid: { self_id: "123456", user_id: "111" }, day: "2026-11-07", stories: [{ summary: "用户喜欢简洁回答，周末计划去上海。", importance: 4, raw: "[2026-11-07 10:00:00] [私聊] 用户: 喜欢简洁回答" }] })
 
 globalThis.logger = {
   blue: value => value,
@@ -33,7 +41,7 @@ await globalThis.redis.set("webui:login:ui-key", "1", { EX: 600 })
 
 const app = Object.assign(express(), { skip_auth: [], quiet: [] })
 app.use(express.json())
-registerWebUI({ express: app, stat: { online: 2 }, bots: { "123456": { uin: "123456", nickname: "TestBot", info: { nickname: "TestBot" }, adapter: { id: "QQ", name: "OneBotv11" }, gl: new Map([["987654321", { group_id: "987654321", group_name: "测试群" }]]), avatar: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23007aff'/%3E%3C/svg%3E" } }, package: { version: "test" }, url: "http://localhost:2536" })
+registerWebUI({ express: app, stat: { online: 2 }, bots: { 123456: { uin: "123456", nickname: "TestBot", info: { nickname: "TestBot" }, adapter: { id: "QQ", name: "OneBotv11" }, gl: new Map([["987654321", { group_id: "987654321", group_name: "测试群" }]]), avatar: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%23007aff'/%3E%3C/svg%3E" } }, package: { version: "test" }, url: "http://localhost:2536" }, { database })
 const server = await new Promise(resolve => {
   const s = app.listen(0, "127.0.0.1", () => resolve(s))
 })
@@ -72,6 +80,16 @@ await page.waitForSelector("#home-nav.active", { timeout: 15000 })
 await page.waitForSelector(".dash-metrics-strip", { timeout: 15000 })
 console.log("home:", await page.locator("#config-title").innerText(), "| metrics:", await page.locator(".dash-metrics-strip").count())
 await page.screenshot({ path: path.join(os.tmpdir(), "webui-home.png"), fullPage: true })
+await page.locator("#memory-nav").click()
+await page.waitForTimeout(800)
+const memoryCounts = {
+  owners: await page.locator(".memory-owner").count(),
+  notes: await page.locator(".memory-note").count(),
+  stories: await page.locator(".memory-story").count(),
+}
+console.log("memory:", await page.locator("#config-title").innerText(), "| owners:", memoryCounts.owners, "| notes:", memoryCounts.notes, "| stories:", memoryCounts.stories)
+assert.deepEqual(memoryCounts, { owners: 1, notes: 1, stories: 1 })
+await page.screenshot({ path: path.join(os.tmpdir(), "webui-memory.png"), fullPage: true })
 await page.locator('#config-groups .config-item[data-name="core:bot"]').click()
 await page.waitForSelector(".config-item.active", { timeout: 15000 })
 await page.waitForSelector(".card", { timeout: 15000 })
@@ -120,4 +138,5 @@ await page.screenshot({ path: path.join(os.tmpdir(), "webui-mobile.png"), fullPa
 console.log("errors:", errors.length ? errors : "none")
 await browser.close()
 server.close()
+database.close()
 process.exit(errors.length ? 1 : 0)
