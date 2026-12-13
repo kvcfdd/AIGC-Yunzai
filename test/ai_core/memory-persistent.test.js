@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import Database from "better-sqlite3"
-import { buildPersistentMemoryContext, clearPersistentMemory, readUserProfile, updatePersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
+import { buildPersistentMemoryContext, clearPersistentMemory, readProfileNotes, readUserProfile, updatePersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
 import { addNote, getNote, listNotes, updateNote } from "../../lib/ai_core/memory/note-store.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
@@ -39,12 +39,27 @@ test("persistent: 类别、截止时间与状态", async t => {
   assert.equal(note.status, "active")
 })
 
-test("persistent: 普通群成员不能写群记忆", async t => {
+test("persistent: 画像命令读取当前用户与群记录", async t => {
   const database = setup(t)
-  const memberEvent = { ...userEvent, member: { role: "member" } }
-  await assert.rejects(() => updatePersistentMemory({ scope: "group", content: "群规：随便刷屏", event: memberEvent, database }), /权限不足/)
-  const masterEvent = { ...userEvent, isMaster: true }
-  await updatePersistentMemory({ scope: "group", content: "群规：不刷屏", event: masterEvent, database })
+  await updatePersistentMemory({ scope: "user", content: "喜欢简洁回答", event: userEvent, database })
+  await updatePersistentMemory({ scope: "group", content: "群规：不刷屏", event: userEvent, database })
+
+  assert.match(readProfileNotes("user", userEvent, database), /\[事实\] 喜欢简洁回答/)
+  assert.match(readProfileNotes("group", userEvent, database), /\[事实\] 群规：不刷屏/)
+
+  // 其他用户没有画像；私聊没有群画像
+  assert.equal(readProfileNotes("user", { ...userEvent, user_id: "2" }, database), "")
+  assert.equal(readProfileNotes("group", { ...userEvent, isGroup: false, group_id: undefined }, database), "")
+})
+
+test("persistent: 群成员均可写群记忆，后台任务不能写入", async t => {
+  const database = setup(t)
+  const memberEvent = { ...userEvent, isMaster: false, member: { role: "member" } }
+  await updatePersistentMemory({ scope: "group", content: "群规：不刷屏", event: memberEvent, database })
+  const notes = listNotes(database, { selfId: "9", scope: "group", ownerId: "100" })
+  assert.equal(notes.length, 1)
+
+  await assert.rejects(() => updatePersistentMemory({ scope: "group", content: "后台写入", event: { ...memberEvent, _internal: true }, database }), /后台任务不能修改群记忆/)
 })
 
 test("persistent: 去重、删除与权限", async t => {

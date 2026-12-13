@@ -190,6 +190,29 @@ test("trigger: 群注入是显式触发，不受旁听概率与群内请求影�
   assert.equal(on.isAmbient, false)
 })
 
+test("trigger: 前缀过滤读取原始发言，不受命令标准化影响", async () => {
+  const aigc = { enable: true, prefix_filter: ["*", "%", "％"], proactive_group_chat: { probability: 100 } }
+
+  // 星铁前缀 * 在插件层会被改写成 #星铁，过滤仍按原始文本命中
+  const star = {
+    self_id: "1",
+    user_id: "2",
+    isGroup: true,
+    group_id: "g",
+    atBot: true,
+    message: [
+      { type: "at", qq: "1" },
+      { type: "text", text: "*星铁查询" },
+    ],
+    msg: "#星铁查询",
+  }
+  assert.equal((await evaluateTrigger({ event: star, scheduler, aigc })).accepted, false)
+
+  // 绝区零前缀 ％ 在插件层会被改写成 #绝区零，旁听路径同样按原始文本命中
+  const zzz = { ...star, atBot: false, message: [{ type: "text", text: "％随便说说" }], msg: "#绝区零随便说说" }
+  assert.equal((await evaluateTrigger({ event: zzz, scheduler, aigc })).accepted, false)
+})
+
 test("trigger: 前缀过滤对群 @ 与旁听路径同样生效", async () => {
   const groupAt = {
     self_id: "1",

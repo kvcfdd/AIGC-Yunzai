@@ -1,5 +1,5 @@
 import cfg from "../../lib/config/config.js"
-import { clearPersistentMemory } from "../../lib/ai_core/memory/persistent-store.js"
+import { clearPersistentMemory, readProfileNotes } from "../../lib/ai_core/memory/persistent-store.js"
 import { DEFAULT_RETENTION_DAYS, pruneStats } from "../../lib/ai_core/memory/retention.js"
 import { evaluateTrigger } from "../../lib/ai_core/perception/trigger.js"
 
@@ -20,6 +20,8 @@ export class AigcFallback extends plugin {
         { reg: /^#开启aigc$/i, fnc: "aigcOn" },
         { reg: /^#结束对话$/i, fnc: "clearConv" },
         { reg: /^#结束全部对话$/i, fnc: "clearAllConv", permission: "master" },
+        { reg: /^#我的记忆$/i, fnc: "myMemory" },
+        { reg: /^#群记忆$/i, fnc: "groupMemory" },
         { reg: /^#(删除|清除|清理)(全部)?记忆$/i, fnc: "clearMemory" },
         { reg: /^[\s\S]+$/, fnc: "aigcChat", log: false },
       ],
@@ -91,6 +93,17 @@ export class AigcFallback extends plugin {
     await Bot.aigc.memory.clearAll()
     logger.info("管理员结束了全部对话，已清除所有会话上下文")
     return this.reply("已结束全部对话，会话上下文已清除", true)
+  }
+
+  // 查看当前用户或当前群的画像记录
+  async myMemory() {
+    const notes = readProfileNotes("user", this.e)
+    return this.reply(notes ? `我的记忆：\n${notes}` : "暂无记忆", true)
+  }
+
+  async groupMemory() {
+    const notes = readProfileNotes("group", this.e)
+    return this.reply(notes ? `群记忆：\n${notes}` : "暂无记忆", true)
   }
 
   // 清除记忆：删除记忆故事与长期便签
