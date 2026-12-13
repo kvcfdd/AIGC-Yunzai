@@ -3,19 +3,14 @@ import assert from "node:assert/strict"
 import registry from "../../lib/ai_core/tools/tool-registry.js"
 import "../../lib/ai_core/tools/builtin/InteractUserTool.js"
 
-globalThis.segment = { image: url => ({ type: "image", url }) }
-
 function makeCtx({ userId = "111", isGroup = false, groupId = null, friend = null, member = null } = {}) {
-  const replies = []
   return {
-    replies,
     ctx: {
       event: {
         self_id: "9",
         user_id: userId,
         isGroup,
         group_id: groupId,
-        reply: async seg => replies.push(seg),
         ...(isGroup ? { group: { pickMember: () => member } } : {}),
       },
       bot: { pickFriend: () => friend },
@@ -39,12 +34,17 @@ test("interact_user: 群内戳一戳", async () => {
   assert.deepEqual(calls, ["poke"])
 })
 
-test("interact_user: 表情包与冷却", async () => {
-  const { ctx, replies } = makeCtx()
-  const result = await registry.execute("interact_user", { action: "sticker" }, ctx)
-  assert.match(result.result, /表情包已发送/)
-  assert.equal(replies.length, 1)
-  assert.match((await registry.execute("interact_user", { action: "sticker" }, ctx)).error, /太频繁/)
+test("interact_user: 冷却", async () => {
+  const calls = []
+  const { ctx } = makeCtx({ userId: "333", friend: { thumbUp: async n => calls.push(n) } })
+  assert.match((await registry.execute("interact_user", { action: "like" }, ctx)).result, /已给用户 333 点赞/)
+  assert.match((await registry.execute("interact_user", { action: "like" }, ctx)).error, /太频繁/)
+  assert.deepEqual(calls, [1])
+})
+
+test("interact_user: 不再支持发表情包", async () => {
+  const { ctx } = makeCtx({ userId: "444" })
+  assert.match((await registry.execute("interact_user", { action: "sticker" }, ctx)).error, /未知的互动/)
 })
 
 test("interact_user: 未知动作与渐进式注册", async () => {
