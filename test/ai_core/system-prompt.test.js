@@ -32,6 +32,13 @@ test("system prompt: 人设原文与 system_policies 结构", async () => {
   assert.match(customPrompt, /^<persona>\n自定义\n<\/persona>\n\n<system_policies>/, "配置里的人设标签原样保留")
 })
 
+test("system prompt: system_policies 只声明最外层系统标签", async () => {
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config })
+  const prompt = await builder.buildSystemPrompt()
+  for (const tag of ["Real_time_status", "ambient_notice", "agent_task", "schedule_task", "injected_message"]) assert.match(prompt, new RegExp(`<${tag}>`))
+  for (const tag of ["recalled_memory", "permission_policy", "notice", "payload", "chat_context", "current_time"]) assert.doesNotMatch(prompt, new RegExp(`<${tag}>`))
+})
+
 test("system prompt: 工作区提示只注入 bot_owner 且前台实际挂载了文件工具", async () => {
   const readTools = registry([["read", { capabilities: ["workspace"] }]])
   const master = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: readTools, config: workspaceConfig })

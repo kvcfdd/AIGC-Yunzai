@@ -56,6 +56,19 @@ test("runToolLoop: 纯文本回复", async () => {
   assert.equal(r.localPending.length, 2)
 })
 
+test("runToolLoop: 模型复述的系统标签块在落盘前清除", async () => {
+  const tools = { getDefinitions: () => [], execute: async () => ({}) }
+  const provider = {
+    async chat() {
+      return { content: "正式回复\n\n<Real_time_status>\n  <chat_context>内部历史</chat_context>\n</Real_time_status>" }
+    },
+  }
+  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools) })
+  assert.equal(r.type, "text")
+  assert.equal(r.res.content, "正式回复")
+  assert.equal(r.localPending.at(-1).content, "正式回复")
+})
+
 test("runToolLoop: 每轮工具结束后回调快照", async () => {
   let calls = 0
   const rounds = []

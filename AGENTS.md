@@ -321,6 +321,7 @@ WebUI 只管理宿主核心配置；游戏插件自己的配置体系（如 miao
 ### 7.5 文件状态
 
 - `data/aigc/chat`：下载/转码后的媒体缓存，供历史引用。
+- `data/sticker`：模型可发送的表情包，文件名与所在目录名作为表情名参与匹配。
 - `data/aigc/tmp`：临时文件。
 - `temp/`：渲染模板、ViewData、工具输出等可丢弃产物。
 - `logs/`：命令日志与错误日志。
@@ -444,7 +445,7 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 4. 读取历史、上下文、记忆摘要，必要时压缩；
 5. 进入工具循环；
 6. 落盘本轮记录（完整历史 + 实际上下文）；
-7. 解析并发送回复（文本/语音/分条/引用）；
+7. 解析并发送回复（文本/语音/表情包/分条/引用）；
 8. 可选转发本轮过程轨迹。
 
 ### 9.4 请求调度与打断
@@ -519,6 +520,7 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 - Shell：PowerShell / Bash（bot_owner-only）；
 - Web：搜索、抓取；
 - 媒体：`media` 负责加载与发送，依赖会话环境；`media_load` 只负责加载给模型，后台可用；
+- 表情包：`sticker_list` 列出 `data/sticker` 中的表情包文件、存放位置与扩展名，支持关键词筛选；
 - Agent 元能力：技能加载、子代理调用、插件命令、记忆检索/原文回查/更新、知识库检索、定时任务；
 - 后台任务：`worker_task` 派发/续聊/查询/取消，`worker_finish` 仅供后台执行器结束任务，`request_input` 仅供后台执行器向用户提问并挂起；
 - 宿主操作：用户信息、互动、拉黑、群成员管理、群名片、群公告、消息撤回；
@@ -600,8 +602,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 
 `output/` 负责把模型输出变成平台消息：
 
-- `reply-format.js`：解析 `<voice>`、`[NO_REPLY]`、@、表情、代码块、自动分条；
-- `reply-sender.js`：文本直发、语音走 TTS、失败降级文本、引用策略、分条间隔；
+- `reply-format.js`：解析 `<voice>`、`<sticker>`、`[NO_REPLY]`、@、表情、代码块、自动分条；文本、语音、表情包按出现顺序混排，一条回复可包含多个语音和表情包，标签只允许并列，不能嵌套；模型复述的系统保留标签在输出与落盘前清除；
+- `reply-sender.js`：文本直发、语音走 TTS、表情包按名称从 `data/sticker` 匹配图片发送、失败降级文本、引用策略、分条间隔；
 - `voice.js` / `tts/`：多服务商 TTS 注册表（wusound、openai、deepseek、gemini、minimax、elevenlabs、azure、volcengine、mimo、fishaudio、dashscope），按配置选择并合成；
 - `turn-trace.js`：可选的“本轮过程”合并转发。
 
