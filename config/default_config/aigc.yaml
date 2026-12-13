@@ -200,6 +200,7 @@ transcription:
 front_tools:
   - media
   - schedule_task
+  - memory_update
 
 # 前台技能：勾选后前台可加载，并自动挂载 skill 工具
 front_skills: []
@@ -216,15 +217,13 @@ subagents:
       - web_fetch
       - web_search
   - name: memory
-    description: 当前用户与当前群的长期记忆管理助手，写入、修正、删除画像或记忆检索
+    description: 记忆检索助手
     prompt: |
-      你负责当前用户与当前群的长期记忆管理。回忆过去对话或用户偏好时先用 memory_search 检索，
-      摘要不足时用 memory_read 读取原文；需要记住、修正或删除长期信息时用 memory_update 整理。
-      只处理记忆相关操作，返回精炼、客观的结果，不要代替前台与用户聊天。
+      你负责根据需要检索出用户对应的长期记忆，并原样返回，
+      不要修改，也不要编造，没有就是没有不要反复重试。
     tools:
       - memory_search
       - memory_read
-      - memory_update
 
 # 后台任务：前台保留人格与轻量工具，干活交给独立执行器
 worker:
