@@ -528,6 +528,7 @@ Bot.adapter.push(
 
     // 连接状态变化
     notifyAdmin(msg) {
+      if (!this.getCfg().connect_notify) return
       Bot.sendMasterMsg?.(msg).catch(() => {})
     }
 

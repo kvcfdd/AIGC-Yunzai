@@ -18,6 +18,9 @@ reconnect_interval: 5
 # 机器人自身消息是否上报
 forward_self_msg: false
 
+# 连接与断开时是否通知主人
+connect_notify: false
+
 # 上报过滤：消息开头和结尾同时配置时，两者都符合才不上报；仅配置一项时只匹配该项
 no_report_start: []
 #  - 开头文本1
