@@ -143,7 +143,7 @@ models:
     api_keys:
     # 实际模型名
     model: gemini-4-hydrogen
-    # 思考等级：minimal | low | medium | high
+    # 思考等级：low | medium | high
     thinking_level: high
     # 单次输出上限
     max_output_tokens: 65536
