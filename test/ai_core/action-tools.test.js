@@ -124,10 +124,10 @@ test("action tools: media 发送支持绝对与相对路径", async () => {
   const ctx = { event: { reply: async () => {}, isMaster: false } }
   try {
     let r = await registry.execute("media", { action: "send", type: "file", source: file }, ctx)
-    assert.match(r.result, /Sent file "media-test-/)
+    assert.match(r.result, /已发送文件 "media-test-/)
 
     r = await registry.execute("media", { action: "send", type: "file", source: relPath(file) }, ctx)
-    assert.match(r.result, /Sent file "media-test-/)
+    assert.match(r.result, /已发送文件 "media-test-/)
   } finally {
     await fs.rm(file, { force: true })
   }

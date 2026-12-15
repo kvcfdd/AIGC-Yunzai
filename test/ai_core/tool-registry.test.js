@@ -44,6 +44,35 @@ test("ToolRegistry: 所有启用工具都直接挂载", () => {
   )
 })
 
+test("ToolRegistry: 未选中的工具不读取动态开关、描述或参数", () => {
+  const registry = new ToolRegistry()
+  const calls = []
+  registry.register({ name: "selected", execute: async () => "" })
+  registry.register({
+    name: "other",
+    enabled() {
+      calls.push("enabled")
+      return true
+    },
+    get description() {
+      calls.push("description")
+      return ""
+    },
+    get parameters() {
+      calls.push("parameters")
+      return {}
+    },
+    execute: async () => "",
+  })
+  const toolPolicy = { allows: name => name === "selected" }
+  const defs = registry.getDefinitions(null, { toolPolicy })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(
+    defs.map(t => t.function.name),
+    [...mountedTools(registry, toolPolicy).names],
+  )
+})
+
 test("ToolRegistry: 自动挂载工具不进入选择列表", () => {
   const r = new ToolRegistry()
   for (const name of ["skill", "subagent", "worker_task", "read"]) r.register({ name, execute: async () => "" })

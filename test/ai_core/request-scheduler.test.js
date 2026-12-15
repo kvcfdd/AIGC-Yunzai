@@ -77,3 +77,20 @@ test("request-scheduler: 排队输入可通过中止标记感知结束对话", (
   c.abortAll()
   assert.equal(c.abortedSince(e, later), true)
 })
+
+test("request-scheduler: 中止唤醒原排队者，落盘期间新输入仍等待释放", async () => {
+  const scheduler = new RequestScheduler()
+  const event = { self_id: 1, user_id: 2 }
+  const controller = new AbortController()
+  scheduler.set(event, { controller, phase: "persisting", injected: false })
+  const first = scheduler.plan(event)
+  assert.equal(first.action, "wait")
+  scheduler.abort(event)
+  await first.ready
+  const next = scheduler.plan(event)
+  assert.equal(next.action, "wait")
+  assert.notEqual(next.ready, first.ready)
+  scheduler.delete(event, controller)
+  await next.ready
+  assert.equal(scheduler.plan(event).action, "start")
+})

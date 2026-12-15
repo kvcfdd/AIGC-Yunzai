@@ -14,7 +14,7 @@ function makeConfig(worker = {}) {
       adapter: "gemini",
       max_tool_rounds: 30,
       models: [{ name: "fake", model: "fake", max_output_tokens: 1_000 }],
-      worker: { enable: true, max_turns: 5, timeout_ms: 30_000, max_concurrent: 2, max_per_user: 1, retention_days: 7, ...worker },
+      worker: { enable: true, max_turns: 10, timeout_ms: 30_000, max_concurrent: 2, max_per_user: 1, retention_days: 7, ...worker },
     },
     master: {},
   }
@@ -75,13 +75,50 @@ async function waitFor(fn, predicate, timeout = 1500) {
 
 const privateEvent = { self_id: "9", user_id: "1", isGroup: false, isPrivate: true, isMaster: false }
 
+test("worker: 续聊后再次进入同一终态，旧回执不能确认新一轮投递", async t => {
+  const database = new Database(":memory:")
+  t.after(() => database.close())
+  const inbox = makeInbox()
+  const manager = createWorkerManager({
+    provider: { chat: async () => ({ content: "已完成" }) },
+    tools: makeTools(),
+    skills: makeSkills(),
+    config: makeConfig(),
+    inject: () => {
+      const delivery = Promise.withResolvers()
+      inbox.push(delivery)
+      return delivery.promise
+    },
+  })
+  manager.init({ database })
+  const event = privateEvent
+  const { task_id: taskId } = await manager.start({ event, prompt: "第一轮" })
+  const first = await inbox.next()
+  await manager.resume({ event, taskId, prompt: "第二轮" })
+  const second = await inbox.next()
+  first.resolve({ accepted: true, delivered: true })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((await manager.status({ event, taskId })).delivery_status, "pending")
+  second.resolve({ accepted: true, delivered: false, deliveryError: "未发出" })
+  await new Promise(resolve => setImmediate(resolve))
+  const task = await manager.status({ event, taskId })
+  assert.equal(task.delivery_status, "failed")
+  assert.equal(task.delivery_error, "未发出")
+})
+
 test("worker: 完成任务并投递结果", async t => {
   const database = new Database(":memory:")
   const inbox = makeInbox()
+  let scans = 0
   const manager = createWorkerManager({
     provider: { chat: async () => ({ content: "已定位到问题：配置文件第 3 行", finishReason: "stop" }) },
     tools: makeTools(),
-    skills: makeSkills(),
+    skills: {
+      list: async () => {
+        scans++
+        return []
+      },
+    },
     config: makeConfig(),
     logger: globalThis.logger,
     inject: params => {
@@ -101,6 +138,7 @@ test("worker: 完成任务并投递结果", async t => {
   assert.equal(started.task_id.startsWith("t_"), true)
 
   const notice = await inbox.next()
+  assert.equal(scans, 0, "未挂载技能时不读取技能目录")
   assert.match(notice.text, /配置文件第 3 行/)
   assert.equal(notice.source, "agent")
   assert.equal(notice.agent_task.task_id, started.task_id)
@@ -112,7 +150,7 @@ test("worker: 完成任务并投递结果", async t => {
   )
   assert.match(row.result_summary, /配置文件第 3 行/)
   assert.equal(typeof row.progress?.created_at, "number")
-  assert.equal(row.progress.max_turns, 5)
+  assert.equal(row.progress.max_turns, 10)
   assert.equal(row.progress.timeout_ms, 30_000)
   assert.equal(row.progress.elapsed_ms >= 0, true)
   assert.equal(row.progress.context_tokens >= 0, true)
@@ -347,7 +385,7 @@ test("worker: 轮次用尽标记 incomplete", async t => {
     },
     tools: makeTools(),
     skills: makeSkills(),
-    config: makeConfig({ max_turns: 2 }),
+    config: makeConfig({ max_turns: 10 }),
     logger: globalThis.logger,
     inject: params => {
       inbox.push(params)

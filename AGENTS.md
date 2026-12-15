@@ -211,7 +211,7 @@ QQ / OneBot / QQBot / GSUID / stdin
 
 ### 5.4 权限、上下文与 Handler
 
-- `permission` 支持 `master` / `owner` / `admin` / `all`，在处理方法执行前检查。
+- `permission` 支持 `master` / `owner` / `admin` / `all`，规范写法为 `master` 并兼容 `bot_owner`，在处理方法执行前检查。
 - 插件上下文（`setContext` / `getContext` / `awaitContext` / `finish`）按“插件 + Bot + 用户/群”存储，用于多步对话。
 - `lib/plugins/handler.js` 是跨插件钩子注册表：按 key 分组、按优先级执行，处理函数可通过 `reject` 决定是否继续传递。典型用途是让游戏插件接管验证码、请求错误等宿主事件。
 
@@ -307,6 +307,7 @@ WebUI 只管理宿主核心配置；游戏插件自己的配置体系（如 miao
 - `aigc_memory_note`：用户与群的长期便签，含类别、状态、来源故事、过期时间与最后确认时间。
 - `aigc_schedule`：持久化定时/一次性任务。
 - `aigc_worker_task`：后台任务的上下文、状态、token 与投递记录。
+- `aigc_attachment` 保存附件 ID、会话归属、类型、缓存路径、大小与时间。`aigc_worker_attachment` 保存任务可用的原件、工具产物和本轮成品顺序，不存媒体二进制。
 - `aigc:token:*` 与 `Yz:count:*`：token 用量与消息统计，按保留期清理。
 
 ### 7.4 知识库独立库
@@ -452,7 +453,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 
 `core/request-scheduler.js` 按 `self_id:user_id` 维护进行中的请求：
 
-- 新消息可合并进当前请求，或排队等待；
+- `plan()` 按阶段决定新输入的去向。准备和模型生成阶段可以打断并同步交接未完成的输入，工具执行、压缩和插话预处理期间只追加消息，落盘期间排队，避免把同一轮同时作为历史和未完成输入重播。
+- 用户输入与系统注入相遇时排队，不同目标群或私聊的注入也互相排队。排队者在调度权释放后重新判断，下一轮读历史前还需等待压缩完成。合并的注入消息单独等到回复发送结束后获取投递结果。
 - `#结束对话` 可中止该用户请求；
 - 群内出现 @bot 时，可中止该群的旁听请求；
 - 记录群内最近一次请求结束时间，用于旁听静默期；
@@ -463,10 +465,10 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 `core/tool-loop.js` 是 Agent 的核心循环：
 
 - 调模型；
-- 若返回 `tool_calls`，执行工具并把结果回传，继续下一轮；
+- 若返回 `tool_calls`，同批并发执行并回传，继续下一轮；一次回复调用多个工具只计一轮；
 - 若返回文本，结束本轮；
-- 有最大轮次上限，超限后降级为直接文本回复；
-- 工具轮次状态栏：前台不显示；后台只在配置超过 50 轮且当前达到第 50 轮后显示；子代理始终显示。
+- 有最大思考轮次上限，超限后额外强制一次纯文本回复；
+- 思考轮次状态栏：前台不显示；后台只在配置超过 50 轮且当前达到第 50 轮后显示；子代理始终显示。
 
 架构上采用“**API 增量请求、本地全量累积**”：
 
@@ -478,7 +480,12 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 - 压缩在每次模型请求前同步检查并按需执行，轮末还会异步压缩一次；两者都用屏障避免下一轮读到压缩中的上下文；
 - 同一循环被前台与后台任务复用，通过 `toolPolicy` 限制可用工具，并把压缩摘要随结果返回供任务续聊。
 
-`core/tool-compaction.js` 提供 token 估算、阈值判断、工具组选择与轮次保留策略。
+工具循环各模块的分工如下。
+
+- `core/tool-loop.js` 编排模型请求、插话、工具批次与轮末快照。轮次用尽时强制文本回复，与普通请求共用消息构造和输出清洗。
+- `core/tool-batch.js` 并发执行同批工具，按调用顺序返回结果。参数、执行或序列化错误只影响单次调用。每批工具绑定发起该批调用时的会话，发送中间文本时到达的插话从下一批起生效。
+- `core/context-window.js` 管理单次循环的模型上下文、用量基线、请求前与轮末压缩及摘要写回。完整历史独立保留。`core/tool-compaction.js` 提供 token 估算、阈值判断、工具组选择与轮次保留策略。
+- `llm/message-builders.js` 只在请求副本中添加运行环境、摘要与缓存标记。Responses 回放项同步清洗正文，并移除因截断或强制文本回复而未执行的工具调用。
 
 ### 9.6 记忆体系
 
@@ -487,6 +494,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 1. **会话上下文**：`aigc_message`（完整历史）+ `aigc_context`（当前窗口）+ 压缩摘要。
 2. **记忆故事**：`aigc_memory_story`，每天由总结模型按话题整理 1-3 个故事，保存时间段、大意、重要性与原始对话；支持全文/向量检索与重排。`memory_search` 返回带 `story_id` 的大意，`memory_read` 按 `story_id` 读取原文；非旁听、非注入轮还会自动召回最多 3 条相关故事注入运行时上下文。
 3. **长期便签**：`aigc_memory_note`，按用户与群保存类别、状态、来源故事、过期时间与最后确认时间；每轮自动注入有效便签，通过 `memory_update` 工具或 WebUI 记忆页维护，群便签不限制用户身份，后台任务不能写入。故事生成后由小模型继续沉淀用户便签的新增、更新、过期与完成操作；沉淀前会检索同一用户过去最多 5 条相关故事作为只读上下文，故事行仍按天独立、不做跨天合并；未完成沉淀的日子最多重试 3 次。
+
+前台从首轮起在同一个 SQLite 事务中写入历史与实际上下文，普通轮复用序列化结果。上下文追加通过保存点隔离，失败时保留历史与已有摘要，下一次读取按最近 10 个实际存在的轮号重建上下文。历史写入失败时释放压缩屏障，并清零本次 token 基线。
 
 记忆的清理：
 
@@ -547,8 +556,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 
 技能是 `SKILL.md` + YAML frontmatter（`name`、`description`、可选 `tools`/`allowed-tools`）：
 
-- 前台与后台技能分别由 `aigc.front_skills`、`aigc.worker.skills` 选择，未配置时对应侧不注入技能目录，也不会挂载 `skill` 工具；提示词中的技能统一按名称排序，不区分来源；
-- 模型通过 `skill` 工具加载配置中选中的技能正文与文件树，前后台各按自己的列表拒绝越界加载；
+- 前台、子代理与后台技能分别由 `aigc.front_skills`、对应子代理的 `skills`、`aigc.worker.skills` 选择，未配置时对应侧不注入技能目录，也不会挂载 `skill` 工具；提示词中的技能统一按名称排序，不区分来源；
+- 模型通过 `skill` 工具加载配置中选中的技能正文与文件树，前台、子代理与后台各按自己的列表拒绝越界加载；
 - 技能是操作说明，不是工具；
 - 内置 `skill-authoring` 说明如何编写技能。
 
@@ -598,6 +607,13 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 
 如果主模型不支持某类媒体，`multimodal` 配置可指定一个识别模型，把媒体转成文本后再交给主模型。视频在未开启原生视频但开启原生图像时，先抽帧并提取内嵌字幕交给主模型；无字幕或图像能力不可用时改用识别模型总结整个视频。音频在未开启原生音频时，先由 `transcription` 配置的转写模型转成文本；转写失败或为空时再交给多模态识别模型，仍不可用则保留占位。
 
+#### 跨 Agent 传递附件
+
+- `media/attachments.js` 将用户消息与工具结果中的原件登记到当前会话。图片、视频、音频、文件的 ID 分别以 `img_`、`vid_`、`aud_`、`file_` 开头。长图切片和 GIF 帧共用一个原件 ID。MCP 工具仅返回内联图像或音频时，由宿主缓存原件。
+- `worker_task` 的 start、resume 及 `subagent` 可传入有序的 `attachments` 数组，单次最多 10 个不同的 ID。宿主核对机器人、用户及群聊后加载所选附件。后台还要校验任务授权。仅在执行时按现有多模态管线生成预览，后台工具可用标注的原件路径另存成品。文档只提供文件路径。
+- 本地生成的图片、视频和音频用 `media_load` 加载后取得 ID。`worker_finish` 在 done 时通过 `attachments` 选择交付结果。前台从 `<agent_task>` 的 `<attachments>` 或 `worker_task status` 取得成品 ID，按类型调用 `media` 的 send。成品通知独立排队，所有指定附件均发送成功才确认投递。续聊保留任务已有授权，清空上轮交付清单。
+- 上下文压缩保留最近 10 个附件 ID。结束对话清除对应索引，过期清理跟随 `bot.context_retention_days` 并跳过仍有关联任务的附件。清理索引不删除共享的媒体缓存文件。附件授权只约束附件解析与媒体工具，独立的文件、Shell、MCP 工具仍遵循各自权限。
+
 ### 9.13 输出与 TTS
 
 `output/` 负责把模型输出变成平台消息：
@@ -636,8 +652,8 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 `lib/ai_core/worker/` 是独立的后台执行器，与前台共用 provider、工具与技能：
 
 - `store.js`：主库 `aigc_worker_task` 表，保存任务说明、消息上下文、压缩摘要、token、状态与投递结果。
-- `manager.js`：按会话创建任务，排队执行 `runToolLoop`，支持 start / resume / status / cancel、超时、取消、启动恢复与结果注入；每轮工具结束后落盘，进程重启后标记 `interrupted` 并可从最近完整轮手动续聊。
-- `prompt.js`：系统提示词只包含执行角色、环境信息、执行规则、输出协议、技能与数据信任策略，保持前缀稳定；`worker_task` 以单个自包含 `prompt` 交付任务，任务说明与能力提示通过 user 侧的 `<task_runtime>` 注入，工作区提示只在后台实际挂载文件或命令工具时出现，不携带前台人格、语音与聊天格式。工具由 `aigc.worker.tools` 直接挂载为函数定义。
+- `manager.js`：按会话创建任务，排队执行 `runToolLoop`，支持 start / resume / status / cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，进程重启后标记 `interrupted` 并可从最近完整轮手动续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态和待投递状态匹配，旧回执不能覆盖续聊后的投递结果。
+- `prompt.js` 生成稳定的系统提示词，包含执行角色、环境信息、执行规则、输出协议、技能与数据信任策略。`worker_task` 通过自包含的 `prompt` 与可选的 `attachments` 交付任务。任务说明与能力提示通过 user 侧的 `<task_runtime>` 注入，工作区提示只在后台实际挂载文件或命令工具时出现，不携带前台人格、语音与聊天格式。工具由 `aigc.worker.tools` 直接挂载为函数定义。
 
 任务状态为 `queued` / `running` / `need_input` / `done` / `incomplete` / `failed` / `cancelled` / `interrupted`。后台通过 `worker_finish` 交付 `done` 或 `failed`，通过 `request_input` 进入 `need_input` 等待用户补充；工具调用在挂起前始终闭环，resume 时追加一条 user 消息即可继续。结果经 `injectMessage` 以 `source=agent` 注入前台，携带 `agent_task` 元数据，由前台按人设转述；投递是 fire-and-forget，未投递结果保留在任务表并进入实时状态。
 
@@ -652,14 +668,14 @@ AIGC 的入口是 `plugins/system/aigc.js`：
 - 技能按配置项分流：前台只加载 `aigc.front_skills`，后台只加载 `aigc.worker.skills`，两边都未配置时技能工具不会挂载；`skill` 工具按各自列表拒绝越界加载。
 - `#结束对话` 取消并清除该会话的后台任务数据，`#结束全部对话` 清空全部任务记录。
 
-### 9.17 同步子代理
+### 9.17 子代理
 
-`aigc.subagents` 配置一组同步子代理，前台通过 `subagent` 工具调用；默认配置提供联网搜索与长期记忆管理两个子代理。
+`aigc.subagents` 配置一组子代理，前台通过 `subagent` 工具调用；默认配置提供联网搜索与长期记忆管理两个子代理。
 
-- 每个子代理包含 `name`、`description`、`prompt` 与 `tools`；`prompt` 是该代理的角色与执行要求，`tools` 是它可用的工具清单；可选 `model_config` 与 `adapter` 指定模型，留空跟随全局。
-- 调用同步执行并等待结果，结果作为普通工具结果返回前台，不创建后台任务、不落盘。
-- 子代理复用当前轮次的 `event`，可以使用 `media`、`interact_user`、`group_member`、`group_card`、`group_notice`、`group_recall` 等会话工具；已经直接发送的内容不要在最终结果中重复。工作区与会话提示跟随其 `tools` 实际挂载，放在 user 侧运行时上下文，系统提示词保持角色与配置稳定。
-- 子代理不能挂载技能工具、`subagent` 自身、`worker_task` 与后台生命周期工具；模型默认跟随主对话配置，可用子代理自己的 `model_config` 与 `adapter` 覆盖，单次默认最多 15 轮工具调用并带 180 秒超时；一次性执行，不进行上下文压缩。
+- 每个子代理包含 `name`、`description`、`prompt` 与 `tools`；`prompt` 是该代理的角色与执行要求，`tools` 是它可用的工具清单；可选 `model_config` 与 `adapter` 指定模型，留空跟随全局；`max_turns` 默认 15，`timeout_ms` 默认 180000，`skills` 为该子代理可加载的技能列表，`background` 控制同步阻塞或后台异步。
+- 默认同步执行并等待结果，结果作为普通工具结果返回前台；开启 `background` 后调用立即返回，子代理在进程内后台执行，完成后通过 `injectMessage` 注入当前对话，以 `agent_task` 唤起主对话转述，不写入后台任务表。
+- 子代理复用当前轮次的 `event`，同步与后台异步模式都继承调用方的会话状态，可以使用 `media`、`interact_user`、`group_member`、`group_card`、`group_notice`、`group_recall` 等会话工具；已经直接发送的内容不要在最终结果中重复。工作区与会话提示跟随其 `tools` 实际挂载，放在 user 侧运行时上下文，系统提示词保持角色与配置稳定。
+- 子代理配置了 `skills` 时自动挂载 `skill` 工具并注入对应技能目录，`skill` 工具按该子代理的技能列表拒绝越界加载；不能挂载 `subagent` 自身、`worker_task` 与后台生命周期工具；模型默认跟随主对话配置，可用子代理自己的 `model_config` 与 `adapter` 覆盖；一次性执行，不进行上下文压缩。
 - 子代理的工具执行继承当前会话身份与权限，工具策略在 `ToolRegistry.execute` 强制执行。
 - `subagent` 工具随有效子代理自动挂载，未配置任何子代理时不对外暴露；它不进入 WebUI 的工具勾选列表，配置项中的同名条目会被忽略。
 
@@ -757,7 +773,7 @@ node-schedule → schedule 任务 → injectMessage
 | 新增 Embedding 适配器 | `lib/ai_core/embeddings/` | 实现 `embed()`，在配置解析中注册 |
 | 新增内置工具 | `lib/ai_core/tools/builtin/*.js` + `tools/index.js` | 副作用注册；声明 schema、权限、结果媒体字段；依赖会话对象时标记 `requiresSession` |
 | 新增后台任务工具 | `lib/ai_core/tools/builtin/` + `tools/tool-policy.js` | 工具由 `aigc.worker.tools` 选择；生命周期工具自动追加，`skill` 按后台技能自动挂载；必须在 execute 层校验策略 |
-| 新增子代理工具 | `lib/ai_core/tools/builtin/` + `aigc.subagents` | `subagent` 按有效子代理自动挂载；子代理配置提示词与工具清单；禁止技能工具、嵌套子代理与后台派发 |
+| 新增子代理工具 | `lib/ai_core/tools/builtin/` + `aigc.subagents` | `subagent` 按有效子代理自动挂载；子代理配置提示词、工具、轮次、超时、技能与后台异步；禁止嵌套子代理与后台派发 |
 | 新增插件工具 | `plugins/<plugin>/agent/tools/*.js` | 有工具或技能即加载；工具名冲突按 用户/MCP > 插件 > 内置 覆盖 |
 | 新增技能 | `skills/<name>/SKILL.md` 或 `data/skills/` | 遵循 frontmatter 规范；同名按用户 > 插件 > 内置覆盖 |
 | 新增 TTS 服务商 | `lib/ai_core/output/tts/providers/` | 实现 `defaults` / `ready` / `tts`，注册到 provider 表 |

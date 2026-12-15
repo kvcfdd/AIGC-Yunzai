@@ -22,7 +22,7 @@ prefix_filter:
 # 本地代理地址，如 http://127.0.0.1:7890
 proxy:
 
-# 思考轮次上限 (2-150)
+# 思考轮次上限 (10-150)
 max_tool_rounds: 30
 
 # 前台上下文窗口上限（k token），达到后压缩；0 表示关闭
@@ -205,14 +205,22 @@ front_tools:
 # 前台技能：勾选后前台可加载，并自动挂载 skill 工具
 front_skills: []
 
-# 同步子代理：存在有效子代理时前台自动挂载 subagent 工具，用途由各自的描述与工具决定
-# 每个子代理可选 model_config 与 adapter，留空跟随全局配置
+# 子代理：存在有效子代理时前台自动挂载 subagent 工具，用途由各自的描述与工具决定
+# 每个子代理可选 model_config、adapter、background、max_turns、timeout_ms 与 skills
+# background 默认 false 同步阻塞，开启后后台异步执行，完成后自动注入当前对话
+# max_turns 默认 15，范围 10-150；timeout_ms 默认 180000 毫秒；skills 配置后自动挂载 skill 工具
 subagents:
   - name: as1
     description: 互联网搜索助手
     prompt: |
       你负责互联网检索与资料整理。需要实时信息时使用 web_search 和 web_fetch 查证，
       只返回与任务相关的事实、链接和出处；未查到的内容如实说明，不要编造。
+    model_config:
+    adapter:
+    background: false
+    max_turns: 15
+    timeout_ms: 180000
+    skills: []
     tools:
       - web_fetch
       - web_search
@@ -221,6 +229,12 @@ subagents:
     prompt: |
       你负责根据需要检索出用户对应的长期记忆，并原样返回，
       不要修改，也不要编造，没有就是没有不要反复重试。
+    model_config:
+    adapter:
+    background: false
+    max_turns: 15
+    timeout_ms: 180000
+    skills: []
     tools:
       - memory_search
       - memory_read
@@ -235,7 +249,7 @@ worker:
   model_config:
   # 后台任务使用的请求适配器；留空跟随全局
   adapter:
-  # 单次任务最大工具轮次 (2-150)
+  # 单次任务最大思考轮次 (10-150)
   max_turns: 50
   # 单次任务超时（毫秒），默认 30 分钟
   timeout_ms: 1800000

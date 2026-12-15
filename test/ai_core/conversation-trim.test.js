@@ -9,7 +9,6 @@ import { HISTORY_TURN } from "../../lib/ai_core/memory/persist.js"
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
 const originals = {
-  countAllTurns: store.countAllTurns,
   recentMessages: store.recentMessages,
   lastMessage: store.lastMessage,
   transaction: store.transaction,
@@ -47,8 +46,10 @@ function useRows(count) {
 }
 
 function mockStore() {
-  store.countAllTurns = () => new Set(rows.map(r => r.turn)).size
-  store.recentMessages = (_sid, rounds) => rows.filter(row => row.turn > rows.length - rounds)
+  store.recentMessages = (_sid, rounds) => {
+    const recent = new Set([...new Set(rows.map(r => r.turn))].slice(-rounds))
+    return rows.filter(row => recent.has(row.turn))
+  }
   store.lastMessage = () => (rows.length ? { turn: rows[rows.length - 1].turn, role: "user" } : null)
   store.transaction = fn => fn()
   store.insertMany = records => {
@@ -187,6 +188,22 @@ test("上下文未激活时只写历史表", async () => {
   await memory.appendRound({ self_id: "s", user_id: "u" }, [{ role: "user", content: "hi" }])
   assert.equal(inserted.length, 1)
   assert.equal(context.length, 0)
+})
+
+test("首轮工具已压缩时直接保存实际上下文，下一轮不从历史恢复原始工具链", async () => {
+  const sid = memory.sessionKey("s", "first")
+  const user = { role: "user", content: "问题" }
+  const reply = { role: "assistant", content: "答复" }
+  await memory.appendRound(sid, [user, { role: "tool", content: "原始结果" }, reply], { contextMsgs: [user, { role: "user", content: "工具摘要" }, reply] })
+  const loaded = await memory.getMessages(sid.self_id, sid.user_id)
+  assert.deepEqual(
+    inserted.map(m => m.content),
+    ["问题", "原始结果", "答复"],
+  )
+  assert.deepEqual(
+    loaded.messages.map(m => m.content),
+    ["问题", "工具摘要", "答复"],
+  )
 })
 
 test("session tokens 写入、读取与清除", () => {

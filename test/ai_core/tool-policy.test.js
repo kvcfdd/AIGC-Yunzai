@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import tools, { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
-import { canUseWorker, createToolPolicy, frontToolPolicy, isWorkerEnabled, subagentToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
+import { canUseWorker, createToolPolicy, frontToolPolicy, isWorkerEnabled, subagentAgents, subagentToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
@@ -92,14 +92,39 @@ test("tool policy: 后台即使配置也不能挂载协调工具", () => {
   assert.equal(policy.allows("read"), true)
 })
 
-test("tool policy: 子代理不能使用技能与调度工具", () => {
+test("tool policy: 子代理按配置挂载技能且不能使用调度工具", () => {
   const policy = subagentToolPolicy({ tools: ["web_search", "skill", "subagent", "worker_task", "read"] })
   assert.equal(policy.allows("web_search"), true)
   assert.equal(policy.allows("read"), true)
-  assert.equal(policy.allows("skill"), false)
+  assert.equal(policy.allows("skill"), false, "未配置技能时不挂载")
   assert.equal(policy.allows("subagent"), false)
   assert.equal(policy.allows("worker_task"), false)
   assert.equal(policy.allows("write"), false)
+
+  const skilled = subagentToolPolicy({ tools: ["skill", "read"], skills: ["demo"] })
+  assert.equal(skilled.allows("skill"), true)
+  assert.equal(skilled.allows("read"), true)
+})
+
+test("tool policy: 子代理配置解析轮次、超时与技能", () => {
+  const [parsed] = subagentAgents({
+    subagents: [{ name: "scout", prompt: "检索", max_turns: 999, timeout_ms: 100, skills: ["demo", "demo", " "] }],
+  })
+  assert.equal(parsed.max_turns, 150)
+  assert.equal(parsed.timeout_ms, 1000)
+  assert.deepEqual(parsed.skills, ["demo"])
+
+  const [defaults] = subagentAgents({ subagents: [{ name: "scout", prompt: "检索", max_turns: "无效", timeout_ms: 0 }] })
+  assert.equal(defaults.max_turns, 15)
+  assert.equal(defaults.timeout_ms, 180000)
+  assert.deepEqual(defaults.skills, [])
+  assert.equal(defaults.background, false)
+
+  const [asyncAgent] = subagentAgents({ subagents: [{ name: "bg", prompt: "检索", background: true }] })
+  assert.equal(asyncAgent.background, true)
+  const [loose] = subagentAgents({ subagents: [{ name: "loose", prompt: "检索", background: "true", max_turns: 2 }] })
+  assert.equal(loose.background, false, "background 只接受严格布尔")
+  assert.equal(loose.max_turns, 10, "轮次下限为 10")
 })
 
 test("tool policy: ToolRegistry.execute 拒绝策略外工具", async () => {

@@ -2,11 +2,73 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createDialogue } from "../../lib/ai_core/core/dialogue.js"
 import { RequestScheduler } from "../../lib/ai_core/core/request-scheduler.js"
+import { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
 import { CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 globalThis.Bot = { gml: new Map(), pickMember: () => null, aigc: { injectMessage() {} }, makeForwardMsg: async forwardMsg => forwardMsg.map(item => item.message?.data?.text ?? "") }
 globalThis.segment = { at: qq => ({ type: "at", qq }), record: file => ({ type: "record", file }) }
+
+test("dialogue: 技能目录只按需读取一次，提示词和工具使用同一次选择结果", async () => {
+  const tools = new ToolRegistry()
+  tools.register({ name: "skill", execute: async () => "" })
+  const event = { self_id: "s", user_id: "skills", isPrivate: true, message: [] }
+  const config = { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini", front_skills: [] } }
+  let scans = 0
+  const seen = []
+  const dialogue = createDialogue({
+    provider: {
+      chat: async (msgs, opts) => {
+        seen.push([msgs[0].content.includes('<skill name="demo">'), opts.tools.map(t => t.function.name)])
+        return { content: "完成" }
+      },
+    },
+    memory: { sessionKey: () => ({}), getMessages: async () => ({}), appendRound: async () => {} },
+    tools,
+    skills: { list: async () => (++scans === 1 ? [{ name: "demo", description: "示例" }] : []) },
+    config,
+    scheduler: new RequestScheduler(),
+  })
+  const args = { event, userMsg: "测试", reply: async () => true }
+  await dialogue.run(args)
+  assert.equal(scans, 0)
+  config.aigc.front_skills = ["demo"]
+  await dialogue.run(args)
+  assert.equal(scans, 1)
+  assert.deepEqual(seen, [
+    [false, []],
+    [true, ["skill"]],
+  ])
+})
+
+test("dialogue: 连续打断预处理时按到达顺序继承所有输入，只让最后一个请求进入模型", async () => {
+  const started = Promise.withResolvers()
+  const seen = []
+  const stored = []
+  const dialogue = createDialogue({
+    provider: {
+      chat: async (messages, { signal }) => {
+        seen.push(messages.filter(m => m.role === "user").map(m => m.content))
+        if (seen.length === 1) {
+          started.resolve()
+          await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
+        }
+        return { content: "完成" }
+      },
+    },
+    memory: { sessionKey: () => ({}), getMessages: async () => ({}), appendRound: async (_, msgs) => stored.push(msgs.map(m => m.content)) },
+    tools: { getDefinitions: () => [] },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+  })
+  const run = userMsg => dialogue.run({ event: { self_id: "s", user_id: "burst", isPrivate: true, message: [] }, userMsg, reply: async () => true })
+  const first = run("一")
+  await started.promise
+  await Promise.all([first, run("二"), run("三"), run("四")])
+  assert.deepEqual(seen, [["一"], ["一", "二", "三", "四"]])
+  assert.deepEqual(stored, [["一", "二", "三", "四", "完成"]])
+})
 
 test("dialogue: 单轮文本回复落盘并发送", async () => {
   const calls = { appended: 0, sent: [] }
@@ -1072,12 +1134,16 @@ test("dialogue: 轮末压缩在回复之后触发，下一轮先等待压缩", a
 })
 
 test("dialogue: 落盘期间触发的新对话也等待压缩结束", async () => {
-  let releasePersist
+  const persisting = Promise.withResolvers()
+  const releasePersist = Promise.withResolvers()
   let persistCalls = 0
   let getMessagesCalls = 0
   let pendingCompaction = null
+  const inputs = []
+  const history = []
   const provider = {
-    async chat() {
+    async chat(messages) {
+      inputs.push(messages.filter(m => m.role !== "system").map(m => m.content))
       return { content: "ok", usage: { prompt_tokens: 1000 } }
     },
   }
@@ -1085,11 +1151,15 @@ test("dialogue: 落盘期间触发的新对话也等待压缩结束", async () =
     sessionKey: () => ({ self_id: "s", user_id: "barrier" }),
     getMessages: async () => {
       getMessagesCalls++
-      return { messages: [], summary: "" }
+      return { messages: history.slice(), summary: "" }
     },
-    appendRound: async () => {
+    appendRound: async (_sid, msgs) => {
       persistCalls++
-      if (persistCalls === 1) await new Promise(resolve => (releasePersist = resolve))
+      if (persistCalls === 1) {
+        persisting.resolve()
+        await releasePersist.promise
+      }
+      history.push(...msgs)
     },
     beginCompaction: (_s, _u, promise) => {
       pendingCompaction = Promise.resolve(promise)
@@ -1105,24 +1175,73 @@ test("dialogue: 落盘期间触发的新对话也等待压缩结束", async () =
     tools,
     skills,
     scheduler: new RequestScheduler(),
-    config: { aigc: { models: [{ name: "test", model: "test-model" }], front_context_window_k: 0.5, model_config: "test", adapter: "gemini" } },
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], front_context_window_k: 100, model_config: "test", adapter: "gemini" } },
     redis: {},
   })
   const event = { self_id: "s", user_id: "barrier", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
   const reply = async () => {}
 
-  const runA = dialogue.run({ event, userMsg: "A", isAmbient: false, reply })
-  await new Promise(resolve => setTimeout(resolve, 20))
-  assert.ok(releasePersist, "A 已进入落盘阶段")
+  const sending = Promise.withResolvers()
+  const runA = dialogue.run({ event, userMsg: "A", isAmbient: false, reply: () => sending.promise })
+  await persisting.promise
   const before = getMessagesCalls
 
   const runB = dialogue.run({ event, userMsg: "B", isAmbient: false, reply })
-  await new Promise(resolve => setTimeout(resolve, 20))
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(getMessagesCalls, before, "压缩屏障未放行时不读取上下文")
 
-  releasePersist()
+  releasePersist.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(getMessagesCalls, before + 1, "下一轮不需要等待上一轮的消息发送完成")
+  sending.resolve(true)
   await Promise.all([runA, runB])
   assert.equal(getMessagesCalls, before + 1, "压缩结束后新对话才进入")
+  assert.deepEqual(inputs, [["A"], ["A", "ok", "B"]], "已落盘的上一轮不可作为打断内容再次携带")
+  assert.deepEqual(
+    history.map(m => m.content),
+    ["A", "ok", "B", "ok"],
+  )
+})
+
+test("dialogue: 落盘失败释放屏障并清空本次用量基线，下一轮从原历史继续", async () => {
+  let barrier
+  let tokens = 0
+  const seen = []
+  const memory = {
+    sessionKey: () => ({}),
+    getMessages: async () => ({ messages: [] }),
+    beginCompaction: (_, __, p) => {
+      barrier = p
+    },
+    awaitCompaction: () => barrier,
+    setSessionTokens: (_, __, n) => {
+      tokens = n
+    },
+    getSessionTokens: () => tokens,
+    appendRound: async () => {
+      if (seen.length === 1) throw new Error("写入失败")
+    },
+  }
+  const dialogue = createDialogue({
+    provider: {
+      chat: async msgs => {
+        seen.push(msgs.filter(m => m.role === "user").map(m => m.content))
+        return { content: "已完成", usage: { total_tokens: 1000 } }
+      },
+    },
+    memory,
+    tools: { getDefinitions: () => [] },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+  })
+  const run = userMsg => dialogue.run({ event: { self_id: "s", user_id: "persist", isPrivate: true, message: [] }, userMsg, reply: async () => true })
+  await run("第一次")
+  await barrier
+  assert.equal(tokens, 0)
+  await run("第二次")
+  assert.deepEqual(seen, [["第一次"], ["第二次"]])
+  assert.equal(tokens, 1000)
 })
 
 test("dialogue: 旁听不写入主会话 token 计数", async () => {

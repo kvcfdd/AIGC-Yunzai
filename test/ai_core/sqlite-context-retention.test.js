@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import Database from "better-sqlite3"
-import { ConversationStore } from "../../lib/ai_core/memory/sqlite-store.js"
+import sharedStore, { ConversationStore } from "../../lib/ai_core/memory/sqlite-store.js"
+import memory from "../../lib/ai_core/memory/conversation-history.js"
 import { initSchema } from "../../lib/ai_core/memory/schema.js"
 
 function makeStore() {
@@ -11,6 +12,70 @@ function makeStore() {
   store._db = db
   return { db, store }
 }
+
+test("sqlite 冷启动按实际存在的轮次读取，轮号有间隔时保留同轮所有消息", t => {
+  const { db, store } = makeStore()
+  t.after(() => db.close())
+  const sid = { self_id: "s", user_id: "u" }
+  const rows = [1, 3, 3, 10].map(turn => ({ ...sid, turn, role: "user", content: "内容", created_at: Date.now(), payload: "{}" }))
+  store.insertMany([...rows, { ...rows[0], user_id: "other", turn: 9 }])
+  assert.deepEqual(
+    store.recentMessages(sid, 2).map(row => row.turn),
+    [3, 3, 10],
+  )
+})
+
+test("sqlite 同一事务提交历史与上下文，缓存写入失败只回滚缓存并保留摘要", async t => {
+  const { db, store } = makeStore()
+  const original = { ...sharedStore }
+  const originalLogger = globalThis.logger
+  Object.assign(sharedStore, store)
+  globalThis.logger = { warn() {} }
+  t.after(() => {
+    Object.assign(sharedStore, original)
+    globalThis.logger = originalLogger
+    db.close()
+  })
+  const sid = memory.sessionKey("s", "sqlite")
+  const first = [
+    { role: "user", content: "问题" },
+    { role: "assistant", content: "第一轮" },
+  ]
+  let insideTransaction = false
+  t.mock.method(sharedStore, "appendContextMessages", (...args) => {
+    insideTransaction = db.inTransaction
+    return store.appendContextMessages(...args)
+  })
+  await memory.appendRound(sid, first, { contextMsgs: [...first] })
+  assert.equal(insideTransaction, true)
+  assert.deepEqual(
+    store.contextRows(sid).map(row => row.content),
+    ["问题", "第一轮"],
+  )
+  await memory.saveContextHistory("s", "sqlite", first, "已有摘要")
+  db.exec("CREATE TEMP TRIGGER reject_context BEFORE INSERT ON aigc_context WHEN NEW.content = '第二轮' BEGIN SELECT RAISE(ABORT, 'context unavailable'); END")
+  const next = [
+    { role: "user", content: "追问" },
+    { role: "assistant", content: "第二轮" },
+  ]
+  const result = await memory.appendRound(sid, next, { contextMsgs: [...next] })
+  assert.deepEqual(result, { turn: 2, contextAppendFailed: true })
+  assert.deepEqual(
+    store.contextRows(sid).map(row => row.content),
+    ["已有摘要"],
+  )
+  db.exec("DROP TRIGGER reject_context")
+  const recovered = await memory.getMessages("s", "sqlite")
+  assert.equal(recovered.summary, "已有摘要")
+  assert.deepEqual(
+    recovered.messages.map(m => m.content),
+    ["问题", "第一轮", "追问", "第二轮"],
+  )
+  assert.deepEqual(
+    store.contextRows(sid).map(row => row.turn),
+    [0, 1, 1, 2, 2],
+  )
+})
 
 test("sqlite context retention removes expired turns but keeps recent context", async () => {
   const { db, store } = makeStore()

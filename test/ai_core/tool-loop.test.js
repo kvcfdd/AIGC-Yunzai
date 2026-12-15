@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { getMaxToolRounds, runToolLoop, toolRoundStatusBar } from "../../lib/ai_core/core/tool-loop.js"
+import { createContextWindow } from "../../lib/ai_core/core/context-window.js"
 import { CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 import { HISTORY_TURN } from "../../lib/ai_core/memory/persist.js"
 
@@ -8,14 +9,17 @@ globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
 const event = { self_id: "s", user_id: "u", isGroup: false }
 
-test("getMaxToolRounds: 默认 30，限制在 2-150", () => {
+test("getMaxToolRounds: 默认 30，限制在 10-150", () => {
   assert.equal(getMaxToolRounds({}), 30)
-  assert.equal(getMaxToolRounds({ max_tool_rounds: 1 }), 2)
+  assert.equal(getMaxToolRounds({ max_tool_rounds: 1 }), 10)
+  assert.equal(getMaxToolRounds({ max_tool_rounds: 9 }), 10)
+  assert.equal(getMaxToolRounds({ max_tool_rounds: 12.5 }), 12)
   assert.equal(getMaxToolRounds({ max_tool_rounds: 30 }), 30)
   assert.equal(getMaxToolRounds({ max_tool_rounds: 50 }), 50)
   assert.equal(getMaxToolRounds({ max_tool_rounds: 99 }), 99)
   assert.equal(getMaxToolRounds({ max_tool_rounds: 150 }), 150)
   assert.equal(getMaxToolRounds({ max_tool_rounds: 999 }), 150)
+  assert.equal(getMaxToolRounds({ max_tool_rounds: "无效" }), 30)
 })
 
 function services(provider, tools) {
@@ -54,6 +58,75 @@ test("runToolLoop: 纯文本回复", async () => {
   assert.equal(r.type, "text")
   assert.equal(r.res.content, "hi")
   assert.equal(r.localPending.length, 2)
+})
+
+test("runToolLoop: 已中止的请求不能再进入模型或摘要调用", async () => {
+  let calls = 0
+  const tools = { getDefinitions: () => [] }
+  const provider = {
+    chat: async () => {
+      calls++
+      return { content: "不应出现" }
+    },
+  }
+  await assert.rejects(runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools), signal: AbortSignal.abort() }), { name: "AbortError" })
+  assert.equal(calls, 0)
+})
+
+test("runToolLoop: 单个工具结果无法序列化时仍闭合整批调用，媒体只处理一次", async () => {
+  const cyclic = {}
+  cyclic.self = cyclic
+  let mediaSerialized = 0
+  const media = {
+    images: ["data:image/png;base64,x"],
+    toJSON() {
+      mediaSerialized++
+      return {}
+    },
+  }
+  const tools = { getDefinitions: () => [], execute: async name => ({ name, result: name === "bad" ? cyclic : media }) }
+  const provider = {
+    chat: async msgs => (msgs.at(-1).role === "tool" ? { content: "完成" } : { tool_calls: ["bad", "good"].map(id => ({ id, function: { name: id } })) }),
+  }
+  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools) })
+  const results = r.localPending.filter(m => m.role === "tool")
+  assert.deepEqual(
+    results.map(m => [m.tool_call_id, m.is_error]),
+    [
+      ["bad", true],
+      ["good", false],
+    ],
+  )
+  assert.deepEqual(results[1].images, media.images)
+  assert.equal(mediaSerialized, 0, "日志预览不应序列化媒体")
+})
+
+test("runToolLoop: 截断与强制文本回复不能把未执行的调用或系统标签写入 Responses 回放", async () => {
+  for (const forced of [false, true]) {
+    const content = "答复<Real_time_status>内部信息</Real_time_status>"
+    const provider = {
+      chat: async (_msgs, opts) => ({
+        content,
+        finishReason: opts.tool_choice === "none" ? "completed" : "max_output_tokens",
+        tool_calls: [{ id: "c1", function: { name: "echo", arguments: "{}" } }],
+        response_items: [
+          { type: "reasoning", encrypted_content: "preserved" },
+          { type: "message", id: "m", content: [{ type: "output_text", text: content }] },
+          { type: "function_call", call_id: "c1", name: "echo", arguments: "{}" },
+        ],
+      }),
+    }
+    const tools = { getDefinitions: () => [] }
+    const r = await runToolLoop({ ...base, maxRounds: forced ? 0 : 1, provider, tools, toolServices: services(provider, tools) })
+    assert.equal(r.type, forced ? "final" : "text")
+    const msg = r.fullPending.at(-1)
+    assert.equal(msg.tool_calls, undefined)
+    assert.equal(msg.content, "答复")
+    assert.deepEqual(msg.response_items, [
+      { type: "reasoning", encrypted_content: "preserved" },
+      { type: "message", id: "m", content: [{ type: "output_text", text: "答复" }] },
+    ])
+  }
 })
 
 test("runToolLoop: 模型复述的系统标签块在落盘前清除", async () => {
@@ -106,6 +179,32 @@ test("runToolLoop: 工具执行期间被打断则中止本轮", async () => {
     },
   }
   await assert.rejects(runToolLoop({ ...base, signal: controller.signal, provider, tools, toolServices: services(provider, tools) }), err => err.name === "AbortError")
+})
+
+test("runToolLoop: 发送中间文本时切换群聊，本批工具仍作用于原会话，下一批使用新会话", async () => {
+  const runtime = { event: { ...event, group_id: "A", isGroup: true }, appendMessages: [] }
+  const groups = []
+  let round = 0
+  const provider = { chat: async () => (++round > 2 ? { content: "完成" } : { content: round === 1 ? "处理中" : "", tool_calls: [{ id: String(round), function: { name: "probe" } }] }) }
+  const tools = {
+    getDefinitions: () => [],
+    execute: async (name, args, ctx) => {
+      groups.push(ctx.event.group_id)
+      return { name, result: "ok" }
+    },
+  }
+  await runToolLoop({
+    ...base,
+    provider,
+    tools,
+    toolServices: services(provider, tools),
+    runtime,
+    onInterimText: async () => {
+      runtime.event = { ...runtime.event, group_id: "B" }
+      runtime.appendMessages.push({ role: "user", content: "插话" })
+    },
+  })
+  assert.deepEqual(groups, ["A", "B"])
 })
 
 test("runToolLoop: 工具执行中追加的用户消息保持工具之后的真实顺序", async () => {
@@ -181,7 +280,7 @@ test("runToolLoop: 子代理工具结果带轮次状态栏", async () => {
   const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
   const r = await runToolLoop({ ...base, channel: "subagent", maxRounds: 15, provider, tools, toolServices: services(provider, tools) })
   const toolMessage = r.localPending.find(m => m.role === "tool")
-  assert.match(toolMessage[STATUS_BAR], /1\/15.*剩余次数: 14/)
+  assert.match(toolMessage[STATUS_BAR], /1\/15.*剩余轮次: 14/)
 })
 
 test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容", async () => {
@@ -198,25 +297,47 @@ test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容"
   const toolMessages = r.localPending.filter(m => m.role === "tool")
   assert.equal(toolMessages.length, 2)
   assert.equal(toolMessages[0][STATUS_BAR], undefined)
-  assert.match(toolMessages[1][STATUS_BAR], /你已达到最大工具调用轮次/)
+  assert.match(toolMessages[1][STATUS_BAR], /你已达到最大思考轮次/)
   assert.doesNotMatch(toolMessages[1].content, /你已达到最大/)
 })
 
 test("toolRoundStatusBar: 次数显示规则与末轮提示", () => {
   assert.equal(toolRoundStatusBar("main", 0, 30), "")
   assert.equal(toolRoundStatusBar("ambient", 0, 30), "")
-  assert.match(toolRoundStatusBar("main", 29, 30), /你已达到最大工具调用轮次 \(30轮\)/)
-  assert.doesNotMatch(toolRoundStatusBar("main", 29, 30), /工具调用轮次:/)
-  assert.match(toolRoundStatusBar("subagent", 0, 15), /1\/15.*剩余次数: 14/)
+  assert.match(toolRoundStatusBar("main", 29, 30), /你已达到最大思考轮次 \(30轮\)/)
+  assert.match(toolRoundStatusBar("main", 29, 30), /回复用户/)
+  assert.doesNotMatch(toolRoundStatusBar("main", 29, 30), /思考轮次:/)
+  assert.match(toolRoundStatusBar("subagent", 0, 15), /1\/15.*剩余轮次: 14/)
   assert.doesNotMatch(toolRoundStatusBar("subagent", 0, 15), /你已达到/)
-  assert.match(toolRoundStatusBar("subagent", 14, 15), /15\/15[\s\S]*你已达到最大工具调用轮次/)
+  assert.match(toolRoundStatusBar("subagent", 14, 15), /15\/15[\s\S]*你已达到最大思考轮次/)
+  assert.match(toolRoundStatusBar("subagent", 14, 15), /给出最终结果/)
   assert.equal(toolRoundStatusBar("worker", 0, 50), "", "配置 50 轮不显示次数")
-  assert.match(toolRoundStatusBar("worker", 49, 50), /你已达到最大工具调用轮次 \(50轮\)/)
-  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 50), /工具调用轮次:/)
+  assert.match(toolRoundStatusBar("worker", 49, 50), /你已达到最大思考轮次 \(50轮\)/)
+  assert.match(toolRoundStatusBar("worker", 49, 50), /输出最终任务简报/)
+  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 50), /思考轮次:/)
   assert.equal(toolRoundStatusBar("worker", 48, 60), "", "第 49 轮之前不显示次数")
-  assert.match(toolRoundStatusBar("worker", 49, 60), /50\/60.*剩余次数: 10/, "第 50 轮开始显示次数")
+  assert.match(toolRoundStatusBar("worker", 49, 60), /50\/60.*剩余轮次: 10/, "第 50 轮开始显示次数")
   assert.doesNotMatch(toolRoundStatusBar("worker", 49, 60), /你已达到/)
-  assert.match(toolRoundStatusBar("worker", 59, 60), /60\/60[\s\S]*你已达到最大工具调用轮次/)
+  assert.match(toolRoundStatusBar("worker", 59, 60), /60\/60[\s\S]*你已达到最大思考轮次/)
+})
+
+test("context window: 归档提示只在挂载 memory_search 时引导检索", async () => {
+  const summaryOf = async tools => {
+    const context = createContextWindow(
+      {
+        event,
+        provider: { chat: async () => ({ content: "" }) },
+        toolServices: { config: { aigc: { front_context_window_k: 1 } }, tools },
+        history: [{ role: "user", content: "旧消息".repeat(1000), [HISTORY_TURN]: 1 }],
+        contextCompaction: { trackSession: true },
+      },
+      [{ role: "user", content: "继续处理" }],
+    )
+    await context.beforeRequest([], () => {})
+    return context.snapshot().historySummary
+  }
+  assert.match(await summaryOf({ tools: new Map([["memory_search", {}]]) }), /memory_search 检索/)
+  assert.doesNotMatch(await summaryOf({ tools: new Map() }), /memory_search/)
 })
 
 test("runToolLoop: 参数不是合法 JSON 时不执行工具", async () => {

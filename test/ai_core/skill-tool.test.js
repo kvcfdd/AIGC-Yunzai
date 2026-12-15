@@ -25,7 +25,7 @@ test("skill tool: 前台按 front_skills 加载", async () => {
   assert.match(builtin.result, /未在前台技能列表中启用/)
 
   const missing = await tools.execute("skill", { skill_name: "missing" }, ctx)
-  assert.match(missing.result, /Available skills: plugin-skill/)
+  assert.match(missing.result, /可用技能: plugin-skill/)
   assert.doesNotMatch(missing.result, /builtin-skill/)
 
   const builtinCtx = { ...ctx, config: { aigc: { front_skills: ["builtin-skill"] } } }
@@ -44,7 +44,7 @@ test("skill tool: 后台按 worker.skills 加载", async () => {
   assert.match(plugin.result, /未在后台技能列表中启用/)
 
   const missing = await tools.execute("skill", { skill_name: "missing" }, ctx)
-  assert.match(missing.result, /Available skills: builtin-skill, user-skill/)
+  assert.match(missing.result, /可用技能: builtin-skill, user-skill/)
   assert.doesNotMatch(missing.result, /plugin-skill/)
 })
 
@@ -53,5 +53,18 @@ test("skill tool: 没有配置技能时不能加载", async () => {
   const builtin = await tools.execute("skill", { skill_name: "builtin-skill" }, ctx)
   assert.match(builtin.result, /未在前台技能列表中启用/)
   const missing = await tools.execute("skill", { skill_name: "missing" }, ctx)
-  assert.match(missing.result, /Available skills: none/)
+  assert.match(missing.result, /可用技能: 无/)
+})
+
+test("skill tool: 子代理按自己的技能列表加载", async () => {
+  const ctx = { event: { self_id: "9", user_id: "1" }, skills, config: { aigc: { front_skills: ["plugin-skill"] } }, skillNames: ["builtin-skill"] }
+  const builtin = await tools.execute("skill", { skill_name: "builtin-skill" }, ctx)
+  assert.match(builtin.result, /builtin body/)
+
+  const plugin = await tools.execute("skill", { skill_name: "plugin-skill" }, ctx)
+  assert.match(plugin.result, /未在当前子代理技能列表中启用/)
+
+  const missing = await tools.execute("skill", { skill_name: "missing" }, ctx)
+  assert.match(missing.result, /可用技能: builtin-skill/)
+  assert.doesNotMatch(missing.result, /plugin-skill/)
 })

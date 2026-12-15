@@ -18,7 +18,7 @@ async function makePlugin() {
     `export default {
   name: "demo_echo",
   description: "Echo input.",
-  permission: "master",
+  permission: "bot_owner",
   parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
   execute: ({ text }) => "echo:" + text,
 }\n`,

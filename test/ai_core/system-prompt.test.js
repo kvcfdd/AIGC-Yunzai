@@ -37,6 +37,9 @@ test("system prompt: system_policies 只声明最外层系统标签", async () =
   const prompt = await builder.buildSystemPrompt()
   for (const tag of ["Real_time_status", "ambient_notice", "agent_task", "schedule_task", "injected_message"]) assert.match(prompt, new RegExp(`<${tag}>`))
   for (const tag of ["recalled_memory", "permission_policy", "notice", "payload", "chat_context", "current_time"]) assert.doesNotMatch(prompt, new RegExp(`<${tag}>`))
+  assert.match(prompt, /应按对应行为提示自然使用或转述/)
+  assert.match(prompt, /`<context_summary>`、`<tool_call_summary>`/)
+  assert.match(prompt, /附件 ID、`\[附件 \.\.\.\]`、`\[附件索引 \.\.\.\]`/)
 })
 
 test("system prompt: 工作区提示只注入 bot_owner 且前台实际挂载了文件工具", async () => {
@@ -140,10 +143,16 @@ test("system prompt: 非旁听轮自动召回长期记忆故事", async () => {
   assert.match(runtime, /<recalled_memory>/)
   assert.match(runtime, /story_id=12/)
   assert.match(runtime, /用户喜欢喝奶茶/)
+  assert.doesNotMatch(runtime, /memory_read/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].options.limit, 3)
   assert.equal(calls[0].options.minSimilarity, 0.2)
   assert.deepEqual(calls[0].sid, { self_id: "s", user_id: "u" })
+
+  const readableBuilder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: { tools: new Map([["memory_read", { name: "memory_read" }]]) }, config, memory })
+  readableBuilder.setKnowledgeQuery("周末去哪里玩比较好")
+  const readable = await readableBuilder.buildRuntimeContext(false, {})
+  assert.match(readable, /memory_read/)
 
   builder.setKnowledgeQuery("嗯")
   assert.doesNotMatch(await builder.buildRuntimeContext(false, {}), /<recalled_memory>/)

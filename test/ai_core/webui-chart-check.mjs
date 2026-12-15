@@ -66,10 +66,11 @@ await page.waitForTimeout(300)
 
 const hit = await page.evaluate(() => {
   const circles = [...document.querySelectorAll(".dash-chart svg circle")]
-  const blue = circles.filter(circle => getComputedStyle(circle).fill === "rgb(0, 122, 255)")
-  const green = circles.filter(circle => getComputedStyle(circle).fill === "rgb(52, 199, 89)")
-  for (const point of blue) {
-    const other = green.find(item => item.getAttribute("cx") === point.getAttribute("cx"))
+  // 通过数据系列识别接收和发送，测试不依赖主题色。
+  const received = circles.filter(circle => circle.querySelector("title")?.textContent.includes("接收："))
+  const sent = circles.filter(circle => circle.querySelector("title")?.textContent.includes("发送："))
+  for (const point of received) {
+    const other = sent.find(item => item.getAttribute("cx") === point.getAttribute("cx"))
     if (!other) continue
     if (Number(point.getAttribute("cy")) <= Number(other.getAttribute("cy"))) continue
     const rect = point.getBoundingClientRect()
@@ -78,7 +79,7 @@ const hit = await page.evaluate(() => {
   }
   return null
 })
-console.log("blue-below-green hit:", hit)
+console.log("received-below-sent hit:", hit)
 console.log("errors:", errors.length ? errors : "none")
 await browser.close()
 server.close()

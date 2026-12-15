@@ -162,3 +162,150 @@ test("subagent: 未配置或名称不存在时拒绝", async () => {
   await assert.rejects(() => tool.execute({ name: "nope", task: "x" }, single), /子代理不存在/)
   await assert.rejects(() => tool.execute({ name: "scout", task: " " }, single), /task 不能为空/)
 })
+
+test("subagent: 每个子代理使用自己的轮次上限", async () => {
+  let toolCalls = 0
+  let chats = 0
+  const localProvider = {
+    chat: async (_messages, opts) => {
+      chats++
+      if (!opts.tool_choice) return { content: "", finishReason: "tool_calls", tool_calls: [{ id: "c" + chats, function: { name: "probe", arguments: "{}" } }] }
+      return { content: "完成", finishReason: "stop" }
+    },
+  }
+  const localTools = {
+    getDefinitions: () => [{ type: "function", function: { name: "probe", description: "", parameters: { type: "object", properties: {} } } }],
+    execute: async name => {
+      toolCalls++
+      return { name, result: "ok" }
+    },
+    tools: new Map(),
+  }
+  const limited = { name: "limited", prompt: "执行", tools: ["probe"], max_turns: 10 }
+  const ctx = { event: { self_id: "9", user_id: "1" }, config: makeConfig([limited]), llm: localProvider, tools: localTools, logger: globalThis.logger }
+  const res = await tools.tools.get("subagent").execute({ name: "limited", task: "跑一下" }, ctx)
+
+  assert.match(res, /^完成/)
+  assert.match(res, /子代理达到思考轮次上限/)
+  assert.equal(toolCalls, 10)
+  assert.equal(chats, 11)
+})
+
+test("subagent: 每个子代理使用自己的超时时间", async () => {
+  const slowProvider = {
+    chat: async (_messages, { signal }) => {
+      await new Promise((_, reject) => {
+        if (signal.aborted) return reject(signal.reason)
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      })
+    },
+  }
+  const slow = { name: "slow", prompt: "等待", tools: [], timeout_ms: 1000 }
+  const ctx = { event: { self_id: "9", user_id: "1" }, config: makeConfig([slow]), llm: slowProvider, tools: fakeTools, logger: globalThis.logger }
+  await assert.rejects(() => tools.tools.get("subagent").execute({ name: "slow", task: "等" }, ctx), /超时或已中止/)
+})
+
+test("subagent: 按子代理技能配置挂载 skill 并注入技能目录", async () => {
+  let captured
+  const localProvider = {
+    chat: async (messages, opts) => {
+      captured = { messages, opts }
+      return { content: "完成", finishReason: "stop" }
+    },
+  }
+  const skilled = { name: "skilled", prompt: "按技能执行", tools: ["read"], skills: ["demo", "missing"] }
+  const ctx = {
+    event: { self_id: "9", user_id: "1" },
+    config: makeConfig([skilled]),
+    llm: localProvider,
+    tools: fakeTools,
+    skills: {
+      list: async () => [
+        { name: "demo", description: "示例技能" },
+        { name: "other", description: "其他技能" },
+      ],
+    },
+    logger: globalThis.logger,
+  }
+  const res = await tools.tools.get("subagent").execute({ name: "skilled", task: "按步骤做" }, ctx)
+
+  assert.equal(res, "完成")
+  assert.match(captured.messages[0].content, /<skill_protocol>/)
+  assert.match(captured.messages[0].content, /<skill name="demo">示例技能<\/skill>/)
+  assert.doesNotMatch(captured.messages[0].content, /other/)
+  assert.deepEqual(
+    captured.opts.tools.map(item => item.function.name),
+    ["skill", "read"],
+  )
+})
+
+async function waitNotice(notices, count = 1) {
+  for (let i = 0; i < 100 && notices.length < count; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(notices.length, count)
+}
+
+test("subagent: 后台异步立即返回并在完成后注入结果", async () => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const notices = []
+  const asyncProvider = {
+    chat: async () => {
+      started.resolve()
+      await release.promise
+      return { content: "后台结果", finishReason: "stop" }
+    },
+  }
+  const backgroundAgent = { name: "bg", prompt: "后台查资料", tools: [], background: true }
+  const ctx = {
+    event: { self_id: "9", user_id: "1", isGroup: true, group_id: "100" },
+    config: makeConfig([backgroundAgent]),
+    llm: asyncProvider,
+    tools: fakeTools,
+    injectMessage: async params => {
+      notices.push(params)
+      return { accepted: true }
+    },
+    logger: globalThis.logger,
+  }
+  const res = await tools.tools.get("subagent").execute({ name: "bg", task: "查一下" }, ctx)
+
+  assert.match(res, /已转交后台子代理/)
+  await started.promise
+  assert.equal(notices.length, 0)
+  release.resolve()
+  await waitNotice(notices)
+  assert.equal(notices[0].source, "agent")
+  assert.equal(notices[0].self_id, "9")
+  assert.equal(notices[0].user_id, "1")
+  assert.equal(notices[0].group_id, "100")
+  assert.match(notices[0].agent_task.task_id, /^s_/)
+  assert.equal(notices[0].agent_task.status, "done")
+  assert.equal(notices[0].text, "后台结果")
+})
+
+test("subagent: 后台异步失败时注入失败通知", async () => {
+  const notices = []
+  const failProvider = {
+    chat: async () => {
+      throw new Error("网络中断")
+    },
+  }
+  const backgroundAgent = { name: "bg", prompt: "后台查资料", tools: [], background: true }
+  const ctx = {
+    event: { self_id: "9", user_id: "1", isPrivate: true },
+    config: makeConfig([backgroundAgent]),
+    llm: failProvider,
+    tools: fakeTools,
+    injectMessage: async params => {
+      notices.push(params)
+      return { accepted: true }
+    },
+    logger: globalThis.logger,
+  }
+  const res = await tools.tools.get("subagent").execute({ name: "bg", task: "查一下" }, ctx)
+
+  assert.match(res, /已转交后台子代理/)
+  await waitNotice(notices)
+  assert.equal(notices[0].agent_task.status, "failed")
+  assert.match(notices[0].text, /网络中断/)
+})
