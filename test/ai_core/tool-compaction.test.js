@@ -13,6 +13,13 @@ test("tool compaction: 前台默认 100k，后台默认 600k，可配置", () =>
   assert.equal(CONTEXT_KEEP_TURNS, 10)
 })
 
+test("tool compaction: 子代理阈值独立，错误值回退 700k，仅 0 关闭", () => {
+  const config = { aigc: { front_context_window_k: 0, worker: { context_window_k: 800 } } }
+  for (const invalid of [undefined, null, "", " ", false, true, [], -1, "错误"]) assert.equal(contextThreshold(config, "subagent", invalid), 700_000)
+  assert.equal(contextThreshold(config, "subagent", 0), 0)
+  assert.equal(contextThreshold(config, "subagent", 12.5), 12_500)
+})
+
 test("tool compaction: 保留轮数为 1/10，至少 3 轮，最多 10 轮", () => {
   assert.equal(keepTurnCount(0), 3)
   assert.equal(keepTurnCount(3), 3)

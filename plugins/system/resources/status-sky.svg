@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 212" width="800" height="212">
+  <defs>
+    <linearGradient id="sky" x1=".18" x2="1" y2=".3">
+      <stop stop-color="#132e43"/><stop offset=".58" stop-color="#195263"/><stop offset="1" stop-color="#277681"/>
+    </linearGradient>
+    <radialGradient id="air">
+      <stop stop-color="#92ebd0" stop-opacity=".75"/><stop offset="1" stop-color="#6bdcc6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff3bc" stop-opacity=".29"/><stop offset="1" stop-color="#fff2c2" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dome">
+      <stop stop-color="#c4e8dc"/><stop offset=".3" stop-color="#729ca7"/><stop offset=".78" stop-color="#375d74"/><stop offset="1" stop-color="#2b495e"/>
+    </linearGradient>
+    <linearGradient id="left">
+      <stop stop-color="#132e43"/><stop offset=".4" stop-color="#132e43"/><stop offset=".66" stop-color="#132e43" stop-opacity="0"/>
+    </linearGradient>
+    <path id="pine" d="M0 0 4 12 2 10 7 21 5 19 10 29 7 27 12 38 2 36 2 42H-2V36L-12 38-7 27-10 29-5 19-7 21-2 10-4 12Z"/>
+    <g id="trees">
+      <use href="#pine" transform="translate(0 8) scale(.7)"/><use href="#pine" transform="translate(10 2) scale(.88)"/>
+      <use href="#pine" transform="translate(18 11) scale(.64)"/><use href="#pine" transform="translate(27 6) scale(.76)"/>
+    </g>
+    <path id="star" d="M0-5 1-1 4 0 1 1 0 5-1 1-4 0-1-1Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h800v212H0z"/>
+  <ellipse cx="628" cy="148" rx="330" ry="130" fill="url(#air)"/>
+  <circle cx="554" cy="66" r="94" fill="url(#glow)"/>
+  <path fill="#fff5c9" d="M564 43a25 25 0 1 0 12 34 22 22 0 0 1-12-34"/>
+  <g stroke="#b6f6ef" fill="none" opacity=".28">
+    <circle cx="554" cy="66" r="34"/><circle cx="554" cy="66" r="46" opacity=".5"/>
+    <path d="m410 73 65-37 34 18M698 34l35 19 32-29"/><path d="M466 82h96m-85 5h38m58-18h42m-27 4h46"/>
+  </g>
+  <g fill="#ddfff5">
+    <use href="#star" x="475" y="36"/><use href="#star" x="733" y="53"/><use href="#star" x="602" y="29"/>
+    <circle cx="410" cy="73" r="2"/><circle cx="509" cy="54" r="1.6"/><circle cx="765" cy="24" r="1.8"/>
+    <circle cx="698" cy="34" r="1.9"/><circle cx="426" cy="29" r="1.4"/><circle cx="625" cy="57" r="1.3"/>
+    <circle cx="590" cy="42" r="1.2"/><circle cx="520" cy="15" r=".9"/><circle cx="673" cy="18" r="1.1"/>
+    <circle cx="642" cy="33" r="1"/><circle cx="767" cy="65" r="1.4"/><circle cx="462" cy="57" r="1.2"/>
+  </g>
+  <path fill="#72b6b0" d="M271 123 435 98 476 116 517 100 537 106 573 92 635 124 711 81 798 96 800 212H260Z"/>
+  <path fill="#569b9f" d="m338 123 94-14 64 15 30-7 66 14 71-27 23 4 94-40 20 10v134H338Z"/>
+  <path fill="#337583" d="m251 127 139-45 79 51 41-5 34 6 107 10 95-37 54-6v111H251Z"/>
+  <path fill="#1b5162" d="M263 98Q424 116 511 145l123 23 90-20 77-25v89H263Z"/>
+  <path fill="#7ed0ba" opacity=".65" d="M486 143h153l-82 6 42 4-118 24-64-3 138-18-60-7 34-1Z"/>
+  <path fill="#dbeebd" d="m533 145 26-1-7 2zm14 5h18l-8 1zm-18 6 23-2-11 3Z"/>
+  <!-- 山脊天文台 -->
+  <g transform="translate(667 108)">
+    <path fill="#102d41" d="M-65 28h24V5h27v36h-51Z"/>
+    <path fill="#ffe6a3" d="M-36 10h4v6h-4Zm7 0h4v6h-4Z"/>
+    <path fill="#18364d" d="M-20-3h46v40h-46Z"/>
+    <path fill="#396479" d="M-20-2h17v28h-17Z"/>
+    <path fill="url(#dome)" d="M-24 0a27 27 0 0 1 54 0Z"/>
+    <path fill="#112f43" d="M-13 0q1-20 18-27l9 2Q1-19-1 0Z"/>
+    <path stroke="#d0f4df" stroke-width="1.6" fill="none" d="M-24 0a27 27 0 0 1 33-26"/>
+    <path stroke="#0b2937" stroke-width="4" d="M-26 0h57"/>
+    <path stroke="#a9d9ce" d="M-26-2h55"/>
+    <g transform="rotate(31 0 -13)">
+      <path fill="#193c55" d="M-36-17h36v9h-36Z"/><path stroke="#b0ddce" stroke-width="2" d="M-37-17H-1"/>
+      <path fill="#102738" d="M-40-20h9v15h-9Z"/><path stroke="#b8eee6" stroke-width="2" d="M-40-19v13"/>
+    </g>
+    <path fill="#f6cd84" d="M-15 6h4v6h-4Zm8 0h4v6h-4Zm8 0h4v6H1Zm8 0h4v6H9Z"/>
+    <path stroke="#113847" stroke-width="2" d="M-48 29v-39"/>
+    <circle cx="-48" cy="-11" r="2" fill="#ffd2a7"/>
+  </g>
+  <g fill="#15394b">
+    <path d="M440 212q169-84 188-83l71-2q69-6 101-20v105Z"/>
+    <use href="#trees" transform="translate(575 134) scale(.44)"/><use href="#trees" transform="translate(701 95) scale(.92)"/>
+    <use href="#trees" transform="translate(753 69) scale(1.34)"/><use href="#pine" transform="translate(793 44) scale(2)"/>
+  </g>
+  <g fill="#0d293d">
+    <path d="m317 156 126-18 187 56q86-30 170-60v78H317Z"/>
+    <use href="#trees" transform="translate(726 108) scale(1.6)"/><use href="#trees" transform="translate(766 93) scale(1.6)"/>
+  </g>
+  <path fill="url(#left)" d="M0 0h800v212H0z"/>
+</svg>

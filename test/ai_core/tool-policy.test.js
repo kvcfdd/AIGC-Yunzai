@@ -85,7 +85,21 @@ test("tool policy: 后台技能自动挂载 skill", () => {
   assert.equal(workerToolPolicy(workerReady).allows("skill"), true)
 })
 
-test("tool policy: 后台即使配置也不能挂载协调工具", () => {
+test("tool policy: 前后台仅在有对应分配的子代理时自动挂载", () => {
+  for (const [scope, front, worker] of [
+    [undefined, true, false],
+    ["front", true, false],
+    ["worker", false, true],
+    ["all", true, true],
+    ["typo", false, false],
+  ]) {
+    const config = { aigc: { subagents: [{ name: "scout", prompt: "检索", scope }] } }
+    assert.equal(frontToolPolicy({ config }).allows("subagent"), front, String(scope))
+    assert.equal(workerToolPolicy(config).allows("subagent"), worker, String(scope))
+  }
+})
+
+test("tool policy: 手写后台工具名单不能强制挂载协调工具", () => {
   const policy = workerToolPolicy({ aigc: { worker: { tools: ["worker_task", "subagent", "read"], skills: [] } } })
   assert.equal(policy.allows("worker_task"), false)
   assert.equal(policy.allows("subagent"), false)

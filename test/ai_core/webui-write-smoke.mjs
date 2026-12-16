@@ -125,6 +125,17 @@ check(fs.readFileSync(path.join(dataDir, "config.yaml"), "utf8").includes("name:
 const aigc = await call("GET", "/api/config?name=core:aigc")
 check(aigc.status === 200 && aigc.body.config.effective.enable === false, "core config readable")
 check(!!aigc.body.config.comments.enable, "default comments extracted")
+const agents = aigc.body.config.effective.subagents
+check(agents[0].scope === "all" && agents[1].scope === "front" && agents.every(agent => agent.context_window_k === 700), "搜索代理前后台共用，记忆代理仅前台，默认窗口 700k")
+check(aigc.body.config.choices["subagents.scope"]?.map(item => item.value).join() === "front,worker,all" && aigc.body.config.limits["subagents.context_window_k"]?.min === 0, "子代理分配选项和窗口范围")
+const saveAgents = subagents => call("PUT", "/api/config", { name: "core:aigc", patch: { subagents } })
+const updated = await saveAgents([
+  { ...agents[0], scope: "worker", context_window_k: 0 },
+  { ...agents[1], context_window_k: 0.5 },
+])
+check(updated.status === 200 && updated.body.config.effective.subagents[0].scope === "worker" && updated.body.config.effective.subagents[0].context_window_k === 0 && updated.body.config.effective.subagents[1].context_window_k === 0.5, "分配范围、关闭压缩和小数阈值保存后可回读")
+check((await saveAgents([{ ...agents[0], scope: "typo" }])).status === 400, "拒绝未知的子代理分配范围")
+check((await saveAgents([{ ...agents[0], context_window_k: -1 }])).status === 400, "拒绝负数压缩阈值")
 const saved = await call("PUT", "/api/config", { name: "core:aigc", patch: { proactive_group_chat: { keywords: ["TempBot"] }, embeddings: { enable: false } } })
 check(saved.status === 200 && saved.body.config.effective.proactive_group_chat.keywords[0] === "TempBot", "core config patch saved")
 const aigcText = fs.readFileSync(path.join(dir, "config/config/aigc.yaml"), "utf8")

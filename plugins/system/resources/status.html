@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>云崽状态</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box }
+      #container {
+        --ink: #162f3e;
+        --muted: #566e7b;
+        --line: #d5e1e7;
+        --teal: #058579;
+        --blue: #5b78c9;
+        width: 800px;
+        background: #e2ebef;
+        color: var(--ink);
+        font: 18px/1.4 "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      svg {
+        display: block;
+        flex: none;
+        width: 1em;
+        height: 1em;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+      }
+      header, .line, h1, h2, .badge, .caption, .meter, .facts, .host, .legend, .date-total, footer {
+        display: flex;
+        align-items: center;
+      }
+      .line, .host, footer { justify-content: space-between; gap: 12px }
+      header {
+        position: relative;
+        height: 197px;
+        padding: 0 46px 28px;
+        background: #132e43;
+        color: #fff;
+      }
+      header img { position: absolute; inset: 0; width: 100% }
+      .title { position: relative; width: 430px }
+      h1 { gap: 14px; font-size: 39px; font-weight: 700; letter-spacing: 1px }
+      h1 svg { color: #98ebdd; font-size: 43px }
+      .badge {
+        gap: 8px;
+        padding: 5px 13px;
+        border: 1px solid #9aefcc52;
+        background: #27706788;
+        border-radius: 50px;
+        color: #b3f6d8;
+        font-size: 17px;
+        letter-spacing: 0;
+        font-weight: 600;
+      }
+      .badge::before, .legend::before {
+        content: "";
+        display: block;
+        height: 10px;
+        width: 10px;
+        background: currentColor;
+        border-radius: 50%;
+      }
+      .pending { background: #bd8a4444; border-color: #fad69852; color: #ffdfb3 }
+      .caption { gap: 9px; margin-top: 12px; color: #d5e7ed; font-size: 19px }
+      .caption svg { font-size: 21px }
+      main {
+        position: relative;
+        display: grid;
+        gap: 18px;
+        grid-template-columns: minmax(0, 1fr);
+        padding: 0 22px;
+        margin-top: -28px;
+      }
+      section {
+        min-width: 0;
+        border-radius: 22px;
+        padding: 24px 28px;
+        background: white;
+        box-shadow: 0 4px 12px #133f4008, 0 0 0 1px #1949490c;
+      }
+      h2 { font-size: 23px; font-weight: 650; gap: 10px; flex: none }
+      h2 svg { font-size: 25px; color: var(--teal) }
+      .note, bdi {
+        display: block;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .note { color: var(--muted); font-size: 17px }
+      .meters, .totals, .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) }
+      .meters { margin: 24px 0; gap: 20px }
+      .meter { gap: 16px; border-radius: 16px; padding: 20px 16px; background: #e3efed; color: var(--teal) }
+      .meter + .meter { background: #e5eaf6; color: var(--blue) }
+      .ring { height: 88px; width: 88px; position: relative; flex: none }
+      .ring svg:first-child { width: 100%; height: 100%; transform: rotate(-90deg); stroke-width: 9 }
+      .ring svg:last-child { position: absolute; inset: 26px; font-size: 36px; stroke-width: 1.5 }
+      .rail { opacity: .14 }
+      .meter p { font-size: 17px; font-weight: 550; color: var(--ink) }
+      .meter strong { display: block; font-size: 33px; letter-spacing: -.6px; line-height: 1.25 }
+      .meter small { color: var(--muted); font-size: 16px }
+      .facts > div { flex: 1; text-align: center; color: var(--muted); font-size: 17px }
+      .facts > div + div { border-left: 1px solid var(--line) }
+      .facts strong { display: block; margin-top: 3px; color: var(--ink); font-size: 23px; font-weight: 650 }
+      .host { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; color: var(--muted); font-size: 16px }
+      .totals { margin: 24px 0 18px; gap: 12px }
+      .legend { gap: 8px; font-size: 18px; font-weight: 500; color: var(--teal) }
+      .legend + .legend { color: var(--blue) }
+      .legend::before { width: 12px; height: 12px; border-radius: 4px }
+      .legend strong { margin-left: 6px; color: var(--ink); font-size: 30px; line-height: 1.1 }
+      .chart { display: flex; gap: 16px; height: 156px; margin: 0 4px 30px; padding-top: 10px }
+      .scale {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        text-align: right;
+        margin: -10px 0;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .plot {
+        display: grid;
+        flex: 1;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        grid-template-rows: 100%;
+        border-bottom: 1px solid #bdcdd4;
+        border-top: 1px dashed var(--line);
+        background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+      }
+      .day { position: relative; display: flex; justify-content: center; align-items: end; gap: 5px }
+      .day span { position: absolute; top: calc(100% + 8px); color: var(--muted); font-size: 16px }
+      .day:last-child span { color: var(--teal); font-weight: 650 }
+      .bar { width: 17px; min-height: 1px; background: #219d90; border-radius: 5px 5px 0 0 }
+      .bar.sent { background: #768ed4 }
+      .columns { gap: 18px }
+      .columns > :only-child { grid-column: 1 / -1 }
+      .account, .row {
+        display: grid;
+        align-items: center;
+        text-align: right;
+        grid-template-columns: minmax(0, 1fr) 205px 200px;
+        gap: 12px;
+        border-top: 1px solid var(--line);
+        padding: 12px 0;
+      }
+      .account > :first-child, .row > :first-child { text-align: left }
+      .account .note { color: var(--ink) }
+      .row { grid-template-columns: 60px minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding: 9px 0 }
+      .row > span:first-child { color: var(--muted); font-size: 17px }
+      .row b { font-weight: 550; overflow-wrap: anywhere }
+      .row:last-child b { color: var(--teal); font-weight: 650 }
+      .account:last-child, .row:last-child { padding-bottom: 0 }
+      .head { margin-top: 12px; border: 0; color: var(--muted); font-size: 16px }
+      .date-total { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); gap: 22px }
+      .date-total div { color: var(--muted); font-size: 16px; min-width: 0; flex: 1 }
+      .date-total strong { display: block; color: var(--ink); font-size: 24px; overflow-wrap: anywhere }
+      .date-total div:first-child strong { color: var(--teal) }
+      .empty { color: var(--muted); text-align: center; padding: 24px 0 10px }
+      footer { color: var(--muted); padding: 20px 32px 23px; font-size: 16px }
+    </style>
+  </head>
+  <body>
+    <div id="container">
+      <header>
+        <img src="{{skyUrl}}" alt="" />
+        <div class="title">
+          <h1>
+            <svg viewBox="0 0 24 24"><path d="M1 12h5l3-9 5 18 3-9h6"/></svg>
+            {{title}}
+            {{if system}}
+            <span class="badge {{if !system.online}}pending{{/if}}">{{if system.online}}服务在线{{else}}未就绪{{/if}}</span>
+            {{/if}}
+          </h1>
+          <div class="caption">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            {{if system}}已运行 {{system.uptime}}{{else}}
+            <span class="note" style="color:inherit;font-size:inherit">{{if date}}{{date}}{{else}}截至 {{updated}}{{/if}}{{if type}} · {{type}}{{/if}}</span>
+            {{/if}}
+          </div>
+        </div>
+      </header>
+      <main>
+        {{if system}}
+        <section>
+          <div class="line">
+            <h2><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7h.5M7 17.5h.5"/></svg>系统资源</h2>
+            <span class="note">AIGC-Yunzai v{{system.version}}</span>
+          </div>
+          <div class="meters">
+            <div class="meter">
+              <div class="ring">
+                <svg viewBox="0 0 100 100"><circle class="rail" cx="50" cy="50" r="44"/>{{if system.cpu.value}}<circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="{{system.cpu.value}} 100"/>{{/if}}</svg>
+                <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg>
+              </div>
+              <div><p>CPU 占用</p><strong>{{system.cpu.text}}</strong><small>{{if system.cores}}{{system.cores}} 个逻辑核心{{else}}暂无采样数据{{/if}}</small></div>
+            </div>
+            <div class="meter">
+              <div class="ring">
+                <svg viewBox="0 0 100 100"><circle class="rail" cx="50" cy="50" r="44"/>{{if system.memory.value}}<circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="{{system.memory.value}} 100"/>{{/if}}</svg>
+                <svg viewBox="0 0 24 24"><path d="M2 6h20v4a2 2 0 0 0 0 4v3H2v-3a2 2 0 0 0 0-4ZM6 17v2m4-2v2m4-2v2m4-2v2M8 10v3m4-3v3m4-3v3"/></svg>
+              </div>
+              <div><p>系统内存</p><strong>{{system.memory.text}}</strong><small>{{system.memoryText}}</small></div>
+            </div>
+          </div>
+          <div class="facts">
+            <div>进程内存<strong>{{system.rss}}</strong></div>
+            <div>接入账号<strong>{{system.accountCount}}</strong></div>
+            <div>已加载插件<strong>{{system.plugins}}</strong></div>
+            <div>定时任务<strong>{{system.tasks}}</strong></div>
+          </div>
+          <div class="host"><span>{{system.os}}</span><span>Node.js {{system.node}}</span><span>系统运行 {{system.systemUptime}}</span></div>
+        </section>
+        {{/if}}
+        {{if chart}}
+        <section>
+          <div class="line">
+            <h2><svg viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg>近 7 天收发</h2>
+            <bdi class="note">{{chart.label}}</bdi>
+          </div>
+          <div class="totals">
+            <div class="legend">今日接收<strong>{{chart.received}}</strong></div>
+            <div class="legend">今日发送<strong>{{chart.sent}}</strong></div>
+          </div>
+          {{if chart.empty}}
+          <p class="empty">近 7 天暂无消息记录</p>
+          {{else}}
+          <div class="chart">
+            <div class="scale"><span>{{chart.top}}</span><span>{{chart.middle}}</span><span>0</span></div>
+            <div class="plot">
+              {{each chart.series day}}
+              <div class="day">
+                {{if day.receive}}<div class="bar" style="height:{{day.receive}}%"></div>{{/if}}
+                {{if day.send}}<div class="bar sent" style="height:{{day.send}}%"></div>{{/if}}
+                <span>{{day.label}}</span>
+              </div>
+              {{/each}}
+            </div>
+          </div>
+          {{/if}}
+        </section>
+        {{/if}}
+        {{if system && system.accountCount}}
+        <section>
+          <div class="line">
+            <h2><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="4"/><path d="M12 6V2H9M8 11v2m8-2v2M10 16h4M1 11v3m22-3v3"/></svg>接入账号</h2>
+            {{if system.accountCount > system.accounts.length}}<span class="note">仅展示前 {{system.accounts.length}} 个账号</span>{{/if}}
+          </div>
+          <div class="account head"><span>昵称</span><span>适配器</span><span>连接时长</span></div>
+          {{each system.accounts account}}
+          <div class="account"><bdi>{{account.name}}</bdi><bdi class="note">{{account.adapter}}</bdi><span>{{account.elapsed}}</span></div>
+          {{/each}}
+        </section>
+        {{/if}}
+        {{if sections.length}}
+        <div class="columns">
+          {{each sections section}}
+          <section>
+            <div class="line"><h2>{{section.label}}</h2><bdi class="note">{{section.note}}</bdi></div>
+            {{if date}}
+            <div class="date-total"><div>接收<strong>{{section.rows[0].receive}}</strong></div><div>发送<strong>{{section.rows[0].send}}</strong></div></div>
+            {{else}}
+            <div class="row head"><span>周期</span><span>接收</span><span>发送</span></div>
+            {{each section.rows row}}
+            <div class="row"><span>{{row.label}}</span><b>{{row.receive}}</b><b>{{row.send}}</b></div>
+            {{/each}}
+            {{/if}}
+          </section>
+          {{/each}}
+        </div>
+        {{/if}}
+      </main>
+      <footer>
+        {{if system}}
+        <span>#统计 查看消息明细　 #状态 详情 查看插件耗时</span>
+        <span>{{updated}} 更新</span>
+        {{else}}
+        <span>按机器人收发方向统计，仅含本地记录。</span>
+        {{if date}}<span>{{updated}} 更新</span>{{/if}}
+        {{/if}}
+      </footer>
+    </div>
+  </body>
+</html>

@@ -2,6 +2,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import Database from "better-sqlite3"
 import { createWorkerManager } from "../../lib/ai_core/worker/manager.js"
+import registry, { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
+import "../../lib/ai_core/tools/builtin/SubagentTool.js"
+import "../../lib/ai_core/tools/builtin/WorkerFinishTool.js"
+import "../../lib/ai_core/tools/builtin/RequestInputTool.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
@@ -74,6 +78,65 @@ async function waitFor(fn, predicate, timeout = 1500) {
 }
 
 const privateEvent = { self_id: "9", user_id: "1", isGroup: false, isPrivate: true, isMaster: false }
+
+test("worker: 同步收取子代理结果，禁止嵌套派发、会话、插件、生命周期和未授权工具", async t => {
+  const database = new Database(":memory:")
+  t.after(() => database.close())
+  const tools = new ToolRegistry()
+  for (const name of ["worker_finish", "request_input", "subagent"]) tools.register(registry.tools.get(name))
+  const executed = []
+  const probes = { lookup: { source: "mcp:demo" }, direct: { requiresSession: true }, plugin: { source: "plugin:demo" }, lifecycle: { requiresWorker: true }, forbidden: {}, worker_task: {} }
+  for (const [name, attrs] of Object.entries(probes)) {
+    tools.register({
+      name,
+      ...attrs,
+      execute: async () => {
+        executed.push(name)
+        return "调用成功"
+      },
+    })
+  }
+  const names = [...tools.tools.keys()]
+  const config = makeConfig({ tools: ["lookup", "direct", "plugin", "lifecycle"] })
+  config.aigc.subagents = [{ name: "helper", scope: "all", background: true, prompt: "核实", tools: names }]
+  const calls = []
+  const call = (name, args = {}) => ({ id: "id_" + name, function: { name, arguments: JSON.stringify(args) } })
+  const provider = {
+    chat: async (messages, { channel, tools }) => {
+      calls.push({ channel, messages, names: tools.map(d => d.function.name) })
+      if (channel === "worker") {
+        if (messages.at(-1).role === "user") return { tool_calls: [call("subagent", { name: "helper", task: "查证" })] }
+        return { tool_calls: [call("worker_finish", { status: "done", user_summary: "汇总：" + messages.at(-1).content })] }
+      }
+      if (messages.at(-1).role === "user") return { tool_calls: names.map(name => call(name, { status: "failed", user_summary: "越权结束", question: "越权提问" })) }
+      return { content: "核实完毕" }
+    },
+  }
+  const notices = []
+  const manager = createWorkerManager({ provider, tools, config, inject: async params => notices.push(params) })
+  manager.init({ database })
+  const { task_id: taskId } = await manager.start({ event: privateEvent, prompt: "汇总" })
+  await waitFor(
+    () => notices.length,
+    count => count > 0,
+  )
+  assert.deepEqual(
+    calls.map(item => item.channel),
+    ["worker", "subagent", "subagent", "worker"],
+  )
+  assert.match(calls[0].messages[0].content, /subagent/)
+  assert.match(calls[1].messages[0].content, /后台任务/)
+  assert.deepEqual(calls[1].names, ["lookup"])
+  assert.deepEqual(executed, ["lookup"])
+  const rejected = calls[2].messages.filter(m => m.is_error).map(m => m.name)
+  assert.deepEqual(
+    rejected,
+    names.filter(name => name !== "lookup"),
+  )
+  assert.equal(notices.length, 1)
+  assert.equal(notices[0].agent_task.task_id, taskId)
+  assert.equal(notices[0].text, "汇总：核实完毕")
+})
 
 test("worker: 续聊后再次进入同一终态，旧回执不能确认新一轮投递", async t => {
   const database = new Database(":memory:")

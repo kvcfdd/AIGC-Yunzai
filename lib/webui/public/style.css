@@ -1146,7 +1146,8 @@ display:inline-flex;margin-left:7px;padding:1px 6px;border-radius:5px;background
   transition: transform var(--dur-2) var(--ease-out);
 }
 
-.array-item[open] .array-chevron {
+.array-item[open] > summary .array-chevron,
+.multi-select[open] > summary .array-chevron {
   transform: rotate(45deg);
 }
 
@@ -1157,7 +1158,8 @@ display:inline-flex;margin-left:7px;padding:1px 6px;border-radius:5px;background
 .array-item-tools {
   display: flex;
   justify-content: flex-end;
-  padding: 2px 0;
+  border-top: 1px solid var(--card-border);
+  padding: 8px 0;
 }
 
 .array-item .field,
@@ -1813,18 +1815,50 @@ margin:5px 0 0;color:var(--secondary);font-size:12.5px;line-height:1.55;overflow
 }
 
 .multi-select {
-  display: grid;
-  gap: 8px;
-  padding: 10px 12px;
+  min-width: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-small);
   background: var(--fill);
 }
 
-.multi-toolbar {
+.multi-select:hover, .multi-select[open] {
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--card-border));
+}
+
+.multi-select summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  padding: 7px 12px;
+  min-height: 40px;
+  cursor: pointer;
+  list-style: none;
 }
+
+.multi-select summary::-webkit-details-marker { display: none }
+.multi-preview {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+}
+
+.multi-tag {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font: 12px var(--mono);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.multi-empty, .multi-more { font-size: 12px; color: var(--secondary) }
+.multi-select:not([open]) .multi-tag:nth-child(n+6),
+.multi-select[open] .multi-more, .multi-list:empty { display: none }
+.multi-body { display: grid; gap: 8px; padding: 6px 12px 12px }
 
 .multi-search {
   flex: 1;
@@ -1837,13 +1871,14 @@ margin:5px 0 0;color:var(--secondary);font-size:12.5px;line-height:1.55;overflow
 
 .multi-count {
   flex: 0 0 auto;
-  color: var(--tertiary);
-  font-size: 10.5px;
+  color: var(--secondary);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .multi-list {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr));
   gap: 2px;
   max-height: 240px;
   overflow-y: auto;
@@ -4124,4 +4159,304 @@ color:var(--tertiary);font-size:11.5px;line-height:1.6;margin-top:7px;overflow-w
   display: flex;
   justify-content: center;
   margin-top: 10px;
+}
+
+/* 配置页导航。筛选栏和保存操作随页面固定，手机上将搜索折叠到按钮。 */
+.toolbar.has-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  padding: 23px 0 0;
+  margin-bottom: 12px;
+  border-bottom-color: var(--card-border);
+}
+
+.has-form:has(#form-categories:not(:empty)) .toolbar-desc,
+.has-form:has(#form-changes:not([hidden])) .dirty,
+.form-nav:not(.has-query) #field-search-clear,
+.form-nav.has-query kbd {
+  display: none;
+}
+
+.form-nav, #form-categories, .field-search, .filter-summary {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.form-nav {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 50px;
+  gap: 14px;
+}
+
+.has-form .title-row h1 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#form-categories {
+  flex: 1;
+  gap: clamp(16px, 2vw, 32px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#form-categories button, #form-changes, .settings-link, .field-undo, .field-search button {
+  color: var(--secondary);
+  font-size: 13.5px;
+  font-weight: 500;
+  border: 0;
+  padding: 0;
+  background: none;
+  white-space: nowrap;
+}
+
+#form-categories button {
+  position: relative;
+  padding: 0 2px;
+  height: 50px;
+  outline-offset: -4px;
+}
+
+#form-categories button:hover, #form-categories [aria-pressed="true"], .settings-link {
+  color: var(--accent);
+}
+
+#form-categories [aria-pressed="true"] {
+  font-weight: 650;
+}
+
+#form-categories [aria-pressed="true"]::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: currentColor;
+  content: "";
+}
+
+#form-changes {
+  color: var(--orange-ink);
+  background: color-mix(in srgb, var(--orange) 12%, transparent);
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+#form-changes:hover, #form-changes[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--orange);
+}
+
+.field-search {
+  height: 35px;
+  width: clamp(190px, 18vw, 266px);
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  color: var(--tertiary);
+  transition: border-color var(--dur-1), box-shadow var(--dur-1);
+}
+
+.field-search:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.field-search button {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+}
+
+.field-search svg, .field-undo svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#field-search {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  outline: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+#field-search::placeholder { color: var(--tertiary) }
+#field-search::-webkit-search-cancel-button { display: none }
+.field-search kbd {
+  margin-right: 7px;
+  padding: 1px 5px;
+  border: 1px solid var(--separator);
+  border-radius: 5px;
+  font: 11px/1.45 var(--mono);
+}
+
+.filter-summary {
+  justify-content: space-between;
+  max-width: var(--page-width);
+  margin: 0 auto 6px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.filter-summary .inline-button { flex: none }
+.settings-link { font-size: inherit; text-decoration: underline; text-underline-offset: 3px }
+
+/* 标签和键名在同一行，类型由控件呈现。修改标记和撤销与字段相邻。 */
+.has-form ~ .content .field-info {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 9px;
+}
+
+.has-form ~ .content .field-info p { width: 100%; margin-top: 4px }
+.has-form ~ .content .field-key { min-width: 0; max-width: 100% }
+.has-form ~ .content .type-badge { display: none }
+.has-form ~ .content .field { padding-block: 14px }
+.has-form ~ .content .field.modified {
+  box-shadow: inset 3px 0 0 var(--orange);
+  background-color: color-mix(in srgb, var(--orange) 4%, var(--card));
+}
+.field-undo { display: none }
+.modified > .field-info .field-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--orange-ink);
+  font-size: 12px;
+  line-height: 20px;
+}
+.field-undo:hover { text-decoration: underline }
+.field-undo svg { width: 14px; height: 14px }
+
+/* 长列表横跨卡片，给模型参数、子代理工具等嵌套字段留出编辑宽度。 */
+.has-form ~ .content [data-field]:has(> .field-control > .array-editor) {
+  display: block;
+  padding-bottom: 16px;
+}
+.has-form ~ .content [data-field]:has(.array-editor) > .field-info {
+  padding-top: 0;
+  margin-bottom: 12px;
+}
+.has-form ~ .content .array-item {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+}
+.has-form ~ .content .array-item[open] { border-color: color-mix(in srgb, var(--accent) 40%, var(--card-border)) }
+.has-form ~ .content .array-item-head {
+  gap: 12px;
+  min-height: 50px;
+  padding: 10px 16px;
+  font-size: 14px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--fill) 64%, var(--card));
+}
+.has-form ~ .content .array-item-head:hover, .has-form ~ .content .array-item[open] > .array-item-head { background: var(--accent-soft) }
+.has-form ~ .content .array-item-title {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.has-form ~ .content .array-item-hint { font: 12.5px var(--font); color: var(--secondary) }
+.agent-description {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary);
+}
+.agent-description + .array-item-hint { flex: 0 1 auto }
+.has-form ~ .content .array-item-body { padding: 0 16px }
+.has-form ~ .content .array-item .input { background: var(--fill) }
+.has-form ~ .content .array-item .input:focus { background: var(--card) }
+.has-form ~ .content .field:has(> .field-control > .multi-select[open]) { align-items: start }
+.array-field[data-edited] > .field-info label { color: var(--orange-ink) }
+.has-form ~ .content .array-editor > .add-item {
+  justify-self: stretch;
+  padding: 10px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--card-border));
+  border-radius: 10px;
+}
+.nested-match :is(.array-item-tools, .array-editor > .add-item) { display: none }
+.has-form ~ .content .array-field { grid-template-columns: minmax(180px, 30%) minmax(0,1fr); padding-inline: 0 }
+.has-form ~ .content :is(input, textarea, select, details) { scroll-margin-top: 174px }
+
+@media (max-width: 1100px) {
+  .form-nav { gap: 10px }
+  #form-categories { gap: 14px }
+  .field-search kbd { display: none }
+  .form-nav:has(#form-categories:not(:empty)):not(.search-open, .has-query) .field-search { width: 36px; flex: none }
+  .form-nav:has(#form-categories:not(:empty)):not(.search-open, .has-query) #field-search { display: none }
+  .form-nav:is(.search-open, .has-query) #form-categories { display: none }
+  .form-nav:is(.search-open, .has-query) .field-search { width: 100% }
+  .form-nav.search-open #field-search-clear { display: grid }
+}
+
+@media (max-width: 820px) {
+  .toolbar.has-form {
+    align-items: center;
+    gap: 4px 8px;
+    padding: calc(10px + env(safe-area-inset-top)) 0 0;
+    margin-bottom: 8px;
+  }
+  .has-form .toolbar-title { padding-right: 0 }
+  .has-form :is(.path-row, .toolbar-desc, .toolbar-actions > [data-theme-toggle]) { display: none }
+  .has-form .toolbar-actions { width: auto }
+  .has-form .segmented button { min-width: 45px; font-size: 12px }
+  .has-form .title-row { gap: 6px }
+  .has-form .title-row h1 { font-size: 19px; white-space: nowrap }
+  .has-form #section-jump { max-width: 100px }
+  .has-form #save { padding: 0 10px }
+  .form-nav { min-height: 47px }
+  #form-categories button { height: 47px; font-size: 13px }
+  #form-categories:empty { display: none }
+  #form-categories:empty ~ .field-search { width: 100% }
+  #form-changes { padding: 6px; font-size: 12px }
+  .has-form ~ .content .array-field { grid-template-columns: minmax(0,1fr); padding-block: 12px }
+  .has-form ~ .content .array-item-body { padding: 0 12px }
+  .has-form ~ .content .field { padding-block: 12px }
+  .has-form ~ .content :is(input, textarea, select, details) { scroll-margin-top: 120px }
+  .has-form ~ .content .array-item-head { gap: 8px; padding: 11px 12px }
+  .has-form ~ .content .array-item-hint { font-size: 12px }
+  .agent-description { display: none }
+  .agent-description + .array-item-hint { flex: 1 }
+  .multi-option { min-height: 38px }
+  .modified > .field-info .field-undo { line-height: 26px }
+  #field-search { font-size: 16px }
+}
+
+@media (max-width: 540px) {
+  .has-form #section-jump { display: none }
+  .has-form .dirty { display: none }
+  .has-form .toolbar-actions .segmented button { min-width: 43px }
+  .has-form .segmented { flex: none }
+  #form-categories { gap: 4px; justify-content: space-between }
+  #form-categories button { padding-inline: 0 }
+}
+
+@media (max-width: 359px) {
+  .has-form .toolbar-actions .segmented button { min-width: 37px }
+  .has-form .title-row { gap: 3px }
+  .has-form #save { min-width: 50px; padding-inline: 6px }
+  #form-changes { padding: 6px 4px }
 }

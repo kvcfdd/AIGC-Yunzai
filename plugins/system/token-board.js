@@ -5,13 +5,13 @@ const RANGE_DAYS = 30
 
 const CHANNEL_ORDER = ["main", "ambient", "multimodal", "subagent", "worker", "memory", "default"]
 const CHANNEL_META = {
-  main: { label: "主对话", color: "#4c6ef5" },
-  ambient: { label: "群旁听", color: "#12b886" },
-  multimodal: { label: "多模态", color: "#f59f00" },
-  subagent: { label: "子代理", color: "#7950f2" },
-  worker: { label: "后台任务", color: "#e8590c" },
-  memory: { label: "记忆总结", color: "#1098ad" },
-  default: { label: "其他", color: "#94a3b8" },
+  main: { label: "主对话", color: "#09877b" },
+  ambient: { label: "群旁听", color: "#8e6bc5" },
+  multimodal: { label: "多模态", color: "#3398b0" },
+  subagent: { label: "子代理", color: "#d38d39" },
+  worker: { label: "后台任务", color: "#ce6358" },
+  memory: { label: "记忆总结", color: "#5b7ad0" },
+  default: { label: "其他", color: "#879ba3" },
 }
 
 function pad(value) {
@@ -38,7 +38,8 @@ function recentDays(count, now) {
 function formatTokens(value) {
   const number = Math.max(0, Math.round(Number(value) || 0))
   if (number < 10000) return number.toLocaleString("en-US")
-  if (number >= 100000000) return `${trimUnit(number / 100000000)}亿`
+  if (Math.round(number / 1e8) >= 10000) return `${trimUnit(number / 1e12)}万亿`
+  if (Math.round(number / 1e4) >= 10000) return `${trimUnit(number / 1e8)}亿`
   return `${trimUnit(number / 10000)}万`
 }
 
@@ -52,19 +53,21 @@ function emptyPeriod() {
 }
 
 function emptyScope() {
-  return { d30: emptyPeriod(), today: emptyPeriod() }
+  return { d30: emptyPeriod(), today: emptyPeriod(), daily: Array(RANGE_DAYS).fill(0) }
 }
 
-function addUsage(period, channel, usage) {
+function addPeriod(period, channel, usage) {
   period.input += usage.input
   period.output += usage.output
   period.cacheHit += usage.cacheHit
 
-  const bucket = period.channels.get(channel) || { input: 0, output: 0, total: 0 }
-  bucket.input += usage.input
-  bucket.output += usage.output
-  bucket.total += usage.input + usage.output
-  period.channels.set(channel, bucket)
+  period.channels.set(channel, (period.channels.get(channel) || 0) + usage.input + usage.output)
+}
+
+function addUsage(scope, index, channel, usage) {
+  addPeriod(scope.d30, channel, usage)
+  if (index === RANGE_DAYS - 1) addPeriod(scope.today, channel, usage)
+  scope.daily[index] += usage.input + usage.output
 }
 
 /** aigc:token:<date>:<bot>:<channel>:<user>:<group|-> */
@@ -91,12 +94,19 @@ async function readUsage(redis, key) {
   }
 }
 
-function finalizePeriod(period, todayChannels) {
+function formatShare(percent) {
+  if (percent > 0 && percent < 0.1) return "<0.1%"
+  if (percent > 99.9 && percent < 100) return ">99.9%"
+  return `${Number(percent.toFixed(1))}%`
+}
+
+function finalizePeriod(period, todayChannels = period.channels) {
   const total = period.input + period.output
   const channels = [...period.channels.entries()]
-    .map(([id, bucket]) => {
-      const meta = CHANNEL_META[id] || { label: id, color: "#94a3b8" }
-      return { id, label: meta.label, color: meta.color, total: bucket.total, totalText: formatTokens(bucket.total), todayText: formatTokens(todayChannels?.get(id)?.total || 0) }
+    .map(([id, amount]) => {
+      const meta = Object.hasOwn(CHANNEL_META, id) ? CHANNEL_META[id] : { label: id, color: CHANNEL_META.default.color }
+      const percent = total ? (amount / total) * 100 : 0
+      return { id, ...meta, total: amount, totalText: formatTokens(amount), todayText: formatTokens(todayChannels.get(id) || 0), percent, percentText: formatShare(percent) }
     })
     .filter(item => item.total > 0)
     .sort((a, b) => {
@@ -105,14 +115,20 @@ function finalizePeriod(period, todayChannels) {
       return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || b.total - a.total
     })
 
-  const max = channels.reduce((value, item) => Math.max(value, item.total), 0)
-  for (const item of channels) item.percent = max ? Math.max(2, Math.round((item.total / max) * 100)) : 0
-
   return { total, input: period.input, output: period.output, cacheHit: period.cacheHit, totalText: formatTokens(total), inputText: formatTokens(period.input), outputText: formatTokens(period.output), cacheText: formatTokens(period.cacheHit), channels }
 }
 
-function finalizeScope(scope) {
-  return { d30: finalizePeriod(scope.d30, scope.today.channels), today: finalizePeriod(scope.today) }
+function finalizeScope(scope, dates) {
+  const peak = Math.max(...scope.daily)
+  const daily = scope.daily.map(total => ({ total, height: peak ? (total / peak) * 100 : 0 }))
+  return {
+    d30: finalizePeriod(scope.d30, scope.today.channels),
+    today: finalizePeriod(scope.today),
+    daily,
+    peakText: formatTokens(peak),
+    peakDate: peak ? dates[scope.daily.lastIndexOf(peak)] : "",
+    activeDays: scope.daily.filter(total => total > 0).length,
+  }
 }
 
 /**
@@ -123,7 +139,6 @@ function finalizeScope(scope) {
 export const buildTokenBoard = async ({ redis = globalThis.redis, user_id, group_id, isMaster = false, user_name = "", group_name = "", now = new Date() } = {}) => {
   const uid = String(user_id || "")
   const gid = String(group_id || "")
-  const today = formatUsageDate(now)
   const days = recentDays(RANGE_DAYS, now)
   const wantGroup = !!gid
   const wantTotal = !wantGroup && isMaster === true
@@ -132,7 +147,7 @@ export const buildTokenBoard = async ({ redis = globalThis.redis, user_id, group
   if (wantGroup) scopes.group = emptyScope()
   if (wantTotal) scopes.total = emptyScope()
 
-  for (const day of days) {
+  for (const [index, day] of days.entries()) {
     const base = `aigc:token:${day}:`
     const keys = new Set()
     if (wantTotal) {
@@ -144,32 +159,26 @@ export const buildTokenBoard = async ({ redis = globalThis.redis, user_id, group
 
     for (const key of keys) {
       const parsed = parseUsageKey(key)
-      if (!parsed) continue
+      if (!parsed || parsed.date !== day) continue
       const usage = await readUsage(redis, key)
       if (!usage || (!usage.input && !usage.output && !usage.cacheHit)) continue
 
-      const isToday = day === today
-      if (parsed.user === uid) {
-        addUsage(scopes.user.d30, parsed.channel, usage)
-        if (isToday) addUsage(scopes.user.today, parsed.channel, usage)
-      }
-      if (wantGroup && parsed.group === gid) {
-        addUsage(scopes.group.d30, parsed.channel, usage)
-        if (isToday) addUsage(scopes.group.today, parsed.channel, usage)
-      }
-      if (wantTotal) {
-        addUsage(scopes.total.d30, parsed.channel, usage)
-        if (isToday) addUsage(scopes.total.today, parsed.channel, usage)
-      }
+      if (parsed.user === uid) addUsage(scopes.user, index, parsed.channel, usage)
+      if (wantGroup && parsed.group === gid) addUsage(scopes.group, index, parsed.channel, usage)
+      if (wantTotal) addUsage(scopes.total, index, parsed.channel, usage)
     }
   }
 
+  const dates = days.map(day => day.slice(5).replace("-", "/"))
   const view = {
+    ridgeUrl: new URL("../../lib/webui/public/ridge.svg", import.meta.url).href,
     updated: formatDateTime(now),
-    scopes: [{ key: "user", label: "我的消耗", note: user_name, ...finalizeScope(scopes.user) }],
+    startDate: dates[0],
+    endDate: dates.at(-1),
+    scopes: [{ key: "user", label: "我的消耗", note: user_name, ...finalizeScope(scopes.user, dates) }],
   }
-  if (wantGroup) view.scopes.push({ key: "group", label: "本群消耗", note: group_name, ...finalizeScope(scopes.group) })
-  if (wantTotal) view.scopes.push({ key: "total", label: "总消耗", note: "全部用户与群聊", ...finalizeScope(scopes.total) })
+  if (wantGroup) view.scopes.push({ key: "group", label: "本群消耗", note: group_name, ...finalizeScope(scopes.group, dates) })
+  if (wantTotal) view.scopes.push({ key: "total", label: "总消耗", note: "全部用户与群聊", ...finalizeScope(scopes.total, dates) })
   view.empty = view.scopes.every(scope => scope.d30.total === 0)
   return view
 }

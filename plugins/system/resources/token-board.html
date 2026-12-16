@@ -5,242 +5,321 @@
     <title>Token 看板</title>
     <style>
       * {
+        box-sizing: border-box;
         margin: 0;
         padding: 0;
-        box-sizing: border-box;
-      }
-
-      body {
-        color: #1f2937;
-        background: #eef1f6;
       }
 
       #container {
-        width: 760px;
-        padding: 22px;
-        background: #eef1f6;
+        --ink: #172f33;
+        --subtle: #587075;
+        --accent: #08796d;
+        --line: #d6e2e1;
+        --amount: 136px;
+        width: 800px;
+        background: #e0eae9;
+        color: var(--ink);
+        font: 18px/1.4 "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+        font-variant-numeric: tabular-nums;
       }
 
-      .board {
-        padding: 28px 30px 22px;
-        background: #fff;
-        border-radius: 18px;
-        box-shadow: 0 10px 30px rgba(30, 41, 59, 0.06);
+      svg {
+        display: block;
+        width: 1em;
+        height: 1em;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
       }
 
-      .head {
+      header {
+        position: relative;
+        height: 176px;
+        padding: 30px 44px;
+        background: #103e40;
+        color: #fff;
+      }
+
+      header img {
+        position: absolute;
+        right: 0;
+        top: 0;
+        height: 100%;
+      }
+
+      h1, .updated, .scope-head, .activity, .chart-head, .axis, footer {
         display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        margin-bottom: 20px;
+        align-items: center;
       }
 
-      .title {
-        font-size: 24px;
+      h1 {
+        position: relative;
+        gap: 14px;
+        font-size: 40px;
         font-weight: 700;
-        letter-spacing: 0.5px;
-        color: #0f172a;
+        letter-spacing: -0.8px;
       }
 
-      .subtitle {
-        margin-top: 6px;
-        font-size: 13px;
-        color: #8a94a6;
+      h1 svg {
+        color: #a2e8d7;
+        stroke-width: 1.6;
       }
 
-      .stamp {
-        padding-top: 8px;
-        font-size: 12px;
-        color: #9aa3b2;
+      .updated {
+        position: relative;
+        gap: 8px;
+        margin-top: 10px;
+        color: #cae3df;
+        font-size: 17px;
       }
 
-      .scope {
-        padding: 16px 18px 14px;
-        background: #f9fafc;
-        border: 1px solid #edf0f5;
-        border-radius: 14px;
+      main {
+        position: relative;
+        padding: 0 22px;
+        margin-top: -28px;
       }
 
-      .scope + .scope {
-        margin-top: 14px;
+      section {
+        border-radius: 22px;
+        padding: 22px 28px 20px;
+        background: white;
+        box-shadow: 0 3px 12px #133f4008, 0 0 0 1px #1949490b;
       }
 
-      .scope-head {
-        display: flex;
-        align-items: baseline;
-        gap: 10px;
-        margin-bottom: 12px;
+      section + section { margin-top: 18px }
+
+      .scope-head { gap: 12px }
+
+      .icon {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        height: 40px;
+        flex: none;
+        border-radius: 13px;
+        font-size: 25px;
+        color: var(--accent);
+        background: #e1f4ef;
       }
 
-      .scope-title {
-        font-size: 16px;
-        font-weight: 600;
-        color: #111827;
+      .group .icon { color: #536ec2; background: #eaf0ff }
+      .total .icon { color: #8153ae; background: #f2ebfb }
+
+      h2 {
+        flex: none;
+        font-size: 24px;
+        font-weight: 650;
       }
 
-      .scope-note {
-        max-width: 420px;
+      .note, .channel-name {
+        min-width: 0;
         overflow: hidden;
-        font-size: 12px;
-        color: #9aa3b2;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
 
-      .metrics {
+      .note { color: var(--subtle) }
+
+      .activity {
+        margin-left: auto;
+        flex: none;
+        gap: 7px;
+        color: var(--subtle);
+        font-size: 17px;
+      }
+
+      .activity svg { font-size: 20px }
+
+      .overview {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 380px;
+        gap: 30px;
+        align-items: stretch;
+        margin: 22px 0;
+      }
+
+      .chart {
         display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 14px 16px;
+        border-radius: 14px;
+        background: #e4edec;
       }
 
-      .metric {
-        flex: 1;
-        min-width: 0;
+      .chart-head, .axis {
+        justify-content: space-between;
+        color: var(--subtle);
+        font-size: 16px;
       }
 
-      .metric + .metric {
-        padding-left: 22px;
-        margin-left: 22px;
-        border-left: 1px solid #e8ecf2;
+      .chart-head strong { font-size: 17px; color: var(--ink); font-weight: 600 }
+
+      .bars {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+        grid-template-rows: 100%;
+        gap: 2px;
+        height: 80px;
+        align-items: end;
+        border-bottom: 1px solid #cadedd;
+        background: linear-gradient(#dbeae7, #dbeae7) center / 100% 1px no-repeat;
       }
 
-      .metric-label {
-        font-size: 13px;
-        color: #8a94a6;
+      .bar {
+        border-radius: 3px 3px 0 0;
+        background: #80bfb2;
+        min-height: 2px;
       }
 
-      .metric-total {
-        margin-top: 4px;
-        font-size: 30px;
-        font-weight: 700;
-        line-height: 1.15;
-        color: #0f172a;
-        font-variant-numeric: tabular-nums;
+      .bar.peak { background: #318e84 }
+      .bar:last-child { background: var(--accent) }
+      .bar.zero { background: transparent; min-height: 0 }
+
+      .metrics {
+        display: grid;
+        grid-template-columns: 1fr var(--amount) var(--amount);
+        align-items: baseline;
+        text-align: right;
+        row-gap: 7px;
+        color: var(--subtle);
       }
 
-      .metric-detail {
-        margin-top: 4px;
-        font-size: 13px;
-        color: #7b8494;
-        font-variant-numeric: tabular-nums;
-      }
+      .metrics dt { text-align: left }
+      .metrics dd { font-weight: 500; color: var(--ink) }
+      .metrics .sum { font-size: 32px; line-height: 1.2; letter-spacing: -0.7px; font-weight: 700 }
+      .metrics .today { color: var(--accent) }
+      .metrics .label { color: var(--ink); font-weight: 600 }
+      .metrics .period { font-size: 17px }
 
       .channels {
         display: grid;
-        gap: 7px;
-        padding-top: 12px;
-        margin-top: 14px;
-        border-top: 1px dashed #e6eaf0;
-      }
-
-      .channel {
-        display: flex;
+        grid-template-columns: 112px 1fr 88px var(--amount) var(--amount);
         align-items: center;
-        gap: 10px;
-        font-size: 13px;
-        color: #6b7280;
-      }
-
-      .channel-name {
-        flex: none;
-        width: 56px;
-        color: #4b5563;
-      }
-
-      .channel-track {
-        flex: 1;
-        height: 6px;
-        overflow: hidden;
-        background: #e9edf3;
-        border-radius: 999px;
-      }
-
-      .channel-fill {
-        display: block;
-        height: 100%;
-        border-radius: 999px;
-      }
-
-      .channel-value {
-        flex: none;
-        width: 68px;
-        color: #374151;
+        row-gap: 10px;
         text-align: right;
-        font-variant-numeric: tabular-nums;
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
       }
 
-      .channel-today {
-        flex: none;
-        width: 92px;
-        color: #9aa3b2;
-        text-align: right;
-        font-variant-numeric: tabular-nums;
+      .channels .heading {
+        color: var(--subtle);
+        font-size: 16px;
+        padding-bottom: 2px;
       }
+
+      .channel-name, .channels .heading:first-child { text-align: left }
+      .share { grid-column: span 2 }
+      .track { height: 9px; border-radius: 8px; background: #dbe5e4 }
+      .track span { display: block; height: 100%; border-radius: inherit }
+      .percent { color: var(--subtle); font-size: 17px }
+      .amount { font-weight: 600 }
 
       .empty {
-        padding: 18px;
-        margin-top: 16px;
-        font-size: 14px;
-        color: #9aa3b2;
         text-align: center;
-        background: #f9fafc;
-        border-radius: 12px;
+        padding: 36px 20px;
       }
 
-      .foot {
-        margin-top: 18px;
-        font-size: 12px;
-        line-height: 1.5;
-        color: #a3abb8;
+      .empty .icon { margin: 0 auto 14px; width: 56px; height: 56px; font-size: 32px; border-radius: 17px }
+      .empty p { color: var(--subtle); margin-top: 8px }
+
+      footer {
+        gap: 8px;
+        padding: 20px 34px 24px;
+        color: var(--subtle);
+        font-size: 16px;
       }
+      footer svg { font-size: 19px }
     </style>
   </head>
   <body>
     <div id="container">
-      <div class="board">
-        <div class="head">
-          <div>
-            <div class="title">Token 看板</div>
-            <div class="subtitle">近 30 天与今日的模型调用消耗</div>
-          </div>
-          <div class="stamp">{{updated}}</div>
+      <header>
+        <img src="{{ridgeUrl}}" alt="" />
+        <h1>
+          <svg viewBox="0 0 24 24"><path d="m12 2 10 5.2L12 12 2 7.2Z" fill="currentColor" fill-opacity=".18"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5"/></svg>
+          Token 看板
+        </h1>
+        <div class="updated">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          {{updated}} 更新
         </div>
-
+      </header>
+      <main>
+        {{if empty}}
+        <section class="empty">
+          <span class="icon"><svg viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16M8 16v-5m5 5V5m5 11V8"/></svg></span>
+          <h2>近 30 天暂无 Token 用量记录</h2>
+          <p>模型返回用量后，这里会显示每日趋势和调用明细。</p>
+        </section>
+        {{else}}
         {{each scopes scope}}
-        <div class="scope">
+        <section class="{{scope.key}}">
           <div class="scope-head">
-            <span class="scope-title">{{scope.label}}</span>
-            {{if scope.note}}<span class="scope-note">{{scope.note}}</span>{{/if}}
+            <span class="icon">
+              {{if scope.key === "user"}}
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4.5 21v-1a7.5 6 0 0 1 15 0v1"/></svg>
+              {{else if scope.key === "group"}}
+              <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2 20a7 5.8 0 0 1 14 0M15.5 4.7a3.5 3.5 0 0 1 0 6.6M17 14.6q5 .9 5 5.4"/></svg>
+              {{else}}
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/></svg>
+              {{/if}}
+            </span>
+            <h2>{{scope.label}}</h2>
+            {{if scope.note}}<bdi class="note">{{scope.note}}</bdi>{{/if}}
+            {{if scope.activeDays}}
+            <span class="activity">
+              <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4"/></svg>
+              活跃 {{scope.activeDays}} 天
+            </span>
+            {{else}}
+            <span class="activity">近 30 天暂无记录</span>
+            {{/if}}
           </div>
-          <div class="metrics">
-            <div class="metric">
-              <div class="metric-label">近 30 天</div>
-              <div class="metric-total">{{scope.d30.totalText}}</div>
-              <div class="metric-detail">输入 {{scope.d30.inputText}} · 输出 {{scope.d30.outputText}} · 缓存 {{scope.d30.cacheText}}</div>
+          {{if scope.activeDays}}
+          <div class="overview">
+            <div class="chart">
+              <div class="chart-head"><strong>每日用量</strong><span>{{scope.peakDate}} 峰值 {{scope.peakText}}</span></div>
+              <div class="bars">
+                {{each scope.daily day}}
+                <span class="bar {{if !day.total}}zero{{else if day.height === 100}}peak{{/if}}" style="height: {{day.height}}%"></span>
+                {{/each}}
+              </div>
+              <div class="axis"><span>{{startDate}}</span><span>{{endDate}}</span></div>
             </div>
-            <div class="metric">
-              <div class="metric-label">今天</div>
-              <div class="metric-total">{{scope.today.totalText}}</div>
-              <div class="metric-detail">输入 {{scope.today.inputText}} · 输出 {{scope.today.outputText}} · 缓存 {{scope.today.cacheText}}</div>
-            </div>
+            <dl class="metrics">
+              <dt></dt><dd class="period">近 30 天</dd><dd class="period today">今日</dd>
+              <dt class="label">总用量</dt><dd class="sum">{{scope.d30.totalText}}</dd><dd class="sum today">{{scope.today.totalText}}</dd>
+              <dt>输入</dt><dd>{{scope.d30.inputText}}</dd><dd>{{scope.today.inputText}}</dd>
+              <dt>输出</dt><dd>{{scope.d30.outputText}}</dd><dd>{{scope.today.outputText}}</dd>
+              <dt>缓存命中</dt><dd>{{scope.d30.cacheText}}</dd><dd>{{scope.today.cacheText}}</dd>
+            </dl>
           </div>
-          {{if scope.d30.channels.length}}
           <div class="channels">
+            <span class="heading">调用类型</span>
+            <span class="heading share">近 30 天占比</span>
+            <span class="heading">近 30 天</span>
+            <span class="heading">今日</span>
             {{each scope.d30.channels channel}}
-            <div class="channel">
-              <span class="channel-name">{{channel.label}}</span>
-              <span class="channel-track"><span class="channel-fill" style="width:{{channel.percent}}%;background:{{channel.color}}"></span></span>
-              <span class="channel-value">{{channel.totalText}}</span>
-              <span class="channel-today">今日 {{channel.todayText}}</span>
-            </div>
+            <bdi class="channel-name">{{channel.label}}</bdi>
+            <span class="track"><span style="width: {{channel.percent}}%; background: {{channel.color}}"></span></span>
+            <span class="percent">{{channel.percentText}}</span>
+            <span class="amount">{{channel.totalText}}</span>
+            <span class="amount">{{channel.todayText}}</span>
             {{/each}}
           </div>
           {{/if}}
-        </div>
-        {{/each}} {{if empty}}
-        <div class="empty">近 30 天还没有 Token 消耗记录</div>
+        </section>
+        {{/each}}
         {{/if}}
-
-        <div class="foot">统计范围：本地记录的模型调用记录；我的消耗包含私聊与全部群聊。</div>
-      </div>
+      </main>
+      <footer>
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.3"/></svg>
+        仅统计本地记录。个人用量包含私聊和所有群聊。缓存命中已计入输入。
+      </footer>
     </div>
   </body>
 </html>

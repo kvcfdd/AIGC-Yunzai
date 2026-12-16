@@ -3,13 +3,14 @@ import os from "node:os"
 import path from "node:path"
 import express from "express"
 import { pathToFileURL } from "node:url"
-import { chromium } from "playwright"
+import YAML from "yaml"
 
 globalThis.logger = {
   blue: value => value,
   logger: { mark: () => {}, info: () => {}, warn: () => {}, error: console.error, debug: () => {}, trace: () => {} },
 }
 
+Object.assign(globalThis.logger, globalThis.logger.logger)
 const kv = new Map()
 globalThis.redis = {
   async get(key) {
@@ -53,63 +54,143 @@ const check = (condition, message) => {
   console.log("ok:", message)
 }
 
-const browser = await chromium.launch({ headless: true })
-const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-const errors = []
-page.on("pageerror", err => errors.push(err.message))
-await page.goto(`${base}/`, { waitUntil: "domcontentloaded" })
-await page.waitForSelector("#login-key", { timeout: 15000 })
-await page.fill("#login-key", "ui-key")
-await page.locator('#gate-form button[type="submit"]').click()
-await page.waitForSelector("#home-nav.active", { timeout: 15000 })
-await page.locator('#config-groups .config-item[data-name="core:aigc"]').click()
-await page.waitForSelector(".config-item.active", { timeout: 15000 })
-await page.waitForSelector('[data-field="enable"]', { timeout: 15000 })
-
-await page.locator('[data-field="enable"] .switch').click()
-await page.waitForTimeout(200)
-check(await page.locator("#save").isEnabled(), "toggle marks form dirty")
-await page.locator("#save").click()
-await page.waitForFunction(() => document.querySelector("#toast-text")?.textContent === "已保存", null, { timeout: 10000 })
+const { default: browser } = await import("../../lib/renderer/browser.js")
 const aigcFile = path.join(dir, "config/config/aigc.yaml")
-check(fs.readFileSync(aigcFile, "utf8").includes("enable: true"), "form save writes YAML")
-check(fs.readFileSync(aigcFile, "utf8").includes("# AIGC 开关"), "form save keeps comments")
+const read = () => fs.readFileSync(aigcFile, "utf8")
 
-await page.selectOption('[data-field="adapter"] select', "openai")
-await page.locator("#save").click()
-await page.waitForFunction(() => document.querySelector("#toast-text")?.textContent === "已保存", null, { timeout: 10000 })
-check(fs.readFileSync(aigcFile, "utf8").includes("adapter: openai"), "select save writes YAML")
+async function checkEditor(page) {
+  const errors = []
+  page.on("pageerror", err => errors.push(err.message))
+  page.setDefaultTimeout(10000)
+  const save = async () => {
+    await page.click("#save")
+    await page.waitForSelector("#save.is-saved")
+  }
+  const category = label => page.click(`#form-categories [data-category="${label}"]`)
+  const field = key => page.locator(`[data-field="${key}"]`)
+  const mode = name => page.click(`.segmented [data-mode="${name}"]`)
+  const search = page.locator("#field-search")
 
-const firstItem = page.locator("details.array-item").first()
-await firstItem.locator("summary").click()
-await page.waitForTimeout(200)
-await firstItem.locator('[data-array-path="models"][data-item-path="model"]').fill("UI-Model")
-await page.locator("#save").click()
-await page.waitForFunction(() => document.querySelector("#toast-text")?.textContent === "已保存", null, { timeout: 10000 })
-check(fs.readFileSync(aigcFile, "utf8").includes("model: UI-Model"), "array item edit writes YAML")
-const beforeCount = (fs.readFileSync(aigcFile, "utf8").match(/- name:/g) || []).length
-await page.locator('[data-action="add-array-item"][data-array-path="models"]').click()
-await page.waitForTimeout(200)
-await page.locator("#save").click()
-await page.waitForFunction(() => document.querySelector("#toast-text")?.textContent === "已保存", null, { timeout: 10000 })
-const afterCount = (fs.readFileSync(aigcFile, "utf8").match(/- name:/g) || []).length
-check(afterCount === beforeCount + 1, "array item add writes YAML")
+  await page.goto(`${base}/`, { waitUntil: "domcontentloaded" })
+  await page.fill("#login-key", "ui-key")
+  await page.locator('#gate-form button[type="submit"]').click()
+  await page.waitForSelector("#home-nav.active")
+  await page.click('#config-groups [data-name="core:aigc"]')
+  await field("enable").waitFor()
 
-await page.locator('.segmented [data-mode="yaml"]').click()
-await page.waitForSelector("#raw-editor", { timeout: 10000 })
-const raw = await page.locator("#raw-editor").inputValue()
-const next = raw.replace(/keywords:.*$/m, "keywords: [UI-Bot]")
-await page.locator("#raw-editor").fill(next)
-await page.waitForTimeout(200)
-check(await page.locator("#save").isEnabled(), "raw edit marks dirty")
-await page.locator("#save").click()
-await page.waitForFunction(() => document.querySelector("#toast-text")?.textContent === "已保存", null, { timeout: 10000 })
-check(fs.readFileSync(aigcFile, "utf8").includes("keywords: [UI-Bot]"), "raw save writes YAML")
+  await page.keyboard.press("/")
+  check(await search.evaluate(el => document.activeElement === el), "斜杠快捷键聚焦字段搜索")
+  await search.fill("子代理 压缩")
+  check(await field("subagents").locator('[data-item-path="context_window_k"]').first().isVisible(), "支持中文组合搜索")
+  await page.keyboard.press("Control+k")
+  check(await page.locator("#config-search").evaluate(el => document.activeElement === el), "切换到文件搜索")
+  await page.selectOption("#section-jump", { label: "前台对话" })
+  check((await field("front_tools").isVisible()) && !(await search.inputValue()), "分区跳转清除搜索并切换分类")
 
-console.log("errors:", errors.length ? errors : "none")
-await browser.close()
-server.close()
+  await mode("yaml")
+  await page.waitForSelector("#raw-editor")
+  await mode("form")
+  await category("基础")
+  await field("enable").locator(".switch").click()
+  await category("智能体")
+  check(await field("enable").isHidden(), "按分类显示表单")
+  const front = field("front_tools")
+  await front.locator("summary").click()
+  await front.locator("[data-multi-search]").fill("web_fetch")
+  await front.locator(".multi-option:visible").first().click()
+  check((await front.locator(".multi-preview").textContent()).includes("web_fetch"), "多选预览实时更新")
+  await front.locator("[data-multi-input]").fill("UI-test,UI-test")
+  await front.locator("[data-multi-input]").press("Enter")
+  check((await front.locator('[data-multi-value="UI-test"]:checked').count()) === 1, "手动添加去重")
+  await page.click("#form-changes")
+  check((await page.locator("[data-field]:visible").count()) === 2 && (await field("enable").isVisible()), "跨分类核对未保存的配置")
+  await front.locator(".field-undo").click()
+  check((await front.isHidden()) && (await field("enable").locator("input").isChecked()), "单项撤销保留其他输入")
+  await save()
+  check(YAML.parse(read()).enable && !read().includes("UI-test"), "仅写入保留的修改")
+  check(read().includes("# AIGC 开关"), "保留 YAML 注释")
+  await mode("yaml")
+  check(YAML.parse(await page.inputValue("#raw-editor")).enable, "再次打开 YAML 时读取表单保存的新内容")
+  await mode("form")
+
+  await page.setViewportSize({ width: 375, height: 800 })
+  await category("智能体")
+  const agents = field("subagents").locator("details.array-item")
+  await agents.first().locator(".array-item-head").click()
+  await page.click("#field-search-open")
+  await search.fill("subagents.context_window_k")
+  check((await field("subagents").locator('[data-item-path="context_window_k"]:visible').count()) === (await agents.count()), "嵌套字段搜索自动展开所有匹配的子代理")
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "手机搜索结果不产生水平溢出")
+  await search.fill("仅用于检查私密内容是否被索引")
+  check(!(await page.locator("[data-field]:visible").count()), "未命中的搜索隐藏无关字段")
+  await search.press("Escape")
+  check((await agents.first().evaluate(el => el.open)) && !(await agents.last().evaluate(el => el.open)), "清空搜索恢复先前手动展开状态")
+  await agents.first().locator('[data-item-path="prompt"]').fill("仅用于检查私密内容是否被索引")
+  await page.click("#field-search-open")
+  await search.fill("仅用于检查私密内容是否被索引")
+  check(!(await page.locator("[data-field]:visible").count()), "搜索不索引用户填写的提示词")
+  await page.click("#field-search-clear")
+  await page.click("#form-changes")
+  check((await page.locator(".array-field:visible").count()) === 1 && (await agents.first().locator('[data-item-path="prompt"]').isVisible()), "核对修改时只展示改动过的子代理字段")
+  await page.setViewportSize({ width: 320, height: 680 })
+  check(await page.locator("#form-categories").evaluate(el => el.scrollWidth <= el.clientWidth), "窄屏核对时分类标签完整可见")
+  await field("subagents").locator(".field-undo").click()
+  await page.click('[data-dialog="ok"]')
+  await page.waitForSelector("#save:disabled")
+
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.click('[data-action="add-array-item"][data-array-path="mcp.servers"]')
+  await page.click('[data-choice="http"]')
+  await field("mcp.servers").locator('[data-item-path="url"]').last().waitFor()
+  await category("基础")
+  await page.click("#save")
+  const invalid = page.locator('[data-validate="http-url"].invalid').last()
+  await invalid.waitFor()
+  check(await invalid.evaluate(el => document.activeElement === el), "保存失败时展开并定位其他分类中的无效字段")
+  await field("mcp.servers").locator(".field-undo").click()
+  await page.click('[data-dialog="ok"]')
+  await page.waitForSelector("#save:disabled")
+
+  await category("模型")
+  await field("adapter").locator("select").selectOption("openai")
+  await save()
+  check(YAML.parse(read()).adapter === "openai", "保存下拉选择")
+  const firstItem = field("models").locator("details.array-item").first()
+  await firstItem.locator(".array-item-head").click()
+  await firstItem.locator('[data-item-path="model"]').fill("UI-Model")
+  await save()
+  check(YAML.parse(read()).models[0].model === "UI-Model", "保存模型编辑")
+  const beforeCount = YAML.parse(read()).models.length
+  await page.click('[data-action="add-array-item"][data-array-path="models"]')
+  await page.click('[data-choice="openai"]')
+  await page.waitForSelector('[data-field="models"] .is-new')
+  await save()
+  check(YAML.parse(read()).models.length === beforeCount + 1, "选定类型后新增模型")
+
+  await mode("yaml")
+  const raw = await page.inputValue("#raw-editor")
+  await page.fill("#raw-editor", raw.replace(/keywords:.*$/m, "keywords: [UI-Bot]"))
+  await save()
+  check(read().includes("keywords: [UI-Bot]"), "原始 YAML 可保存")
+  check(!errors.length, errors.length ? errors.join("\n") : "页面运行无异常")
+}
+
 try {
-  fs.rmSync(dir, { recursive: true, force: true })
-} catch {}
-process.exit(errors.length ? 1 : 0)
+  await browser.runTask(async () => {
+    const page = await (await browser.getBrowser()).newPage({ viewport: { width: 1280, height: 900 } })
+    try {
+      await checkEditor(page)
+    } finally {
+      await page.close()
+    }
+  })
+} catch (err) {
+  console.error(err)
+  process.exitCode = 1
+} finally {
+  await browser.idleRestart()
+  server.close()
+  process.chdir(repo)
+  if (path.dirname(dir) === os.tmpdir() && path.basename(dir).startsWith("webui-ui-")) fs.rmSync(dir, { recursive: true, force: true })
+}
+process.exit(process.exitCode || 0)

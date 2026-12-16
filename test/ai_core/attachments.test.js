@@ -264,6 +264,48 @@ test("附件：子代理收到原图预览，工具产出的 ID 可以回到前�
   assert.equal((await attachments.resolve([output], event))[0].kind, "image")
 })
 
+test("附件：后台子代理只读取任务授权的原图，子代理和父任务压缩后仍可交付成品", async () => {
+  const e = { ...event, user_id: "delegated" }
+  const taskId = "t_delegated"
+  ai.worker.store.create({ task_id: taskId, ...e, group_id: null, status: "running", prompt: "生成成品" })
+  const { id } = await attachments.register("image", await fixture(), null, { event: e })
+  const config = { aigc: { ...cfg.aigc, subagents: [{ ...cfg.aigc.subagents[0], scope: "worker", context_window_k: 0.5 }], worker: { ...cfg.aigc.worker, context_window_k: 0.5 } } }
+  let input, summary
+  const llm = {
+    chat: async (messages, { channel }) => {
+      if (channel === "memory") return { content: "处理完毕" }
+      if (!input) {
+        input = messages.at(-1)
+        return call("test_image", {})
+      }
+      summary = messages.at(-1)
+      return { content: "成品已生成" }
+    },
+  }
+  const ctx = { event: e, config, tools: ai.tools, workerState: { taskId }, attachments, llm }
+  const request = call("subagent", { name: "review", task: "生成成品", attachments: [id] })
+  const [denied] = await executeToolBatch(request.tool_calls, ai.tools, ctx)
+  assert.match(denied.content, /无权/)
+  assert.equal(input, undefined)
+  attachments.grant(taskId, [id], e)
+  const [result] = await executeToolBatch(request.tool_calls, ai.tools, ctx)
+  assert.equal(result.is_error, false, result.content)
+  assert.match(input.content, /原件=/)
+  assert.match(summary.content, /<tool_call_summary>/)
+  const [output] = summary.attachments
+  assert.notEqual(output, id)
+  assert.ok(result.content.includes(output))
+  assert.deepEqual(result.attachments, [output])
+  const parent = createContextWindow({ event: e, provider: llm, toolServices: ctx, history: [], contextCompaction: { profile: "worker" } }, [{ role: "user", content: "处理".repeat(1000) }, { role: "assistant", ...request }, result])
+  await parent.beforeRequest([], () => {})
+  const compacted = parent.requestMessages().at(-1)
+  assert.match(compacted.content, /<tool_call_summary>/)
+  assert.deepEqual(compacted.attachments, [output])
+  const finish = await ai.tools.execute("worker_finish", { status: "done", user_summary: "成功", attachments: [output] }, ctx)
+  assert.equal(finish.error, undefined)
+  assert.deepEqual(ctx.workerState.outcome.attachments, [output])
+})
+
 test("附件：发送失败、漏发、纯文本回复均不能确认成品投递", async () => {
   const rows = await Promise.all([fixture(), fixture()])
   const ids = []

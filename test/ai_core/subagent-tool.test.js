@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import tools from "../../lib/ai_core/tools/tool-registry.js"
+import { frontToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
 import "../../lib/ai_core/tools/builtin/SubagentTool.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
@@ -46,6 +47,69 @@ test("subagent: 同步执行并返回结果", async () => {
     ["read"],
     "技能与嵌套子代理不可用",
   )
+})
+
+test("subagent: 按各自窗口压缩工具结果，保留任务，不读写调用方上下文", async () => {
+  const config = makeConfig([
+    { ...agent, context_window_k: 0.5 },
+    { ...agent, name: "off", context_window_k: 0 },
+    { ...agent, name: "legacy" },
+  ])
+  config.aigc.front_context_window_k = 0
+  const accesses = []
+  const memory = {
+    getSessionTokens: () => accesses.push("读"),
+    setSessionTokens: () => accesses.push("写"),
+    saveContextHistory: () => accesses.push("落盘"),
+  }
+  for (const [name, tokens, compress] of [
+    ["scout", 600, true],
+    ["off", 720000, false],
+    ["legacy", 720000, true],
+  ]) {
+    const channels = []
+    let lastRequest
+    const llm = {
+      chat: async (messages, { channel }) => {
+        channels.push(channel)
+        if (channel === "memory") return { content: "查到的要点" }
+        if (channels.length === 1) return { tool_calls: [{ id: "c", function: { name: "read", arguments: "{}" } }], usage: { total_tokens: tokens } }
+        lastRequest = messages
+        return { content: "完成" }
+      },
+    }
+    const result = await tools.tools.get("subagent").execute({ name, task: "核对资料" }, { event: { self_id: "9", user_id: "1" }, config, memory, llm, tools: fakeTools })
+    assert.equal(result, "完成")
+    assert.deepEqual(channels, compress ? ["subagent", "memory", "subagent"] : ["subagent", "subagent"])
+    assert.equal(lastRequest[1].content, "核对资料")
+    if (compress) assert.match(lastRequest.at(-1).content, /<tool_call_summary>\n查到的要点/)
+    else assert.equal(lastRequest.at(-1).role, "tool")
+  }
+  assert.deepEqual(accesses, [])
+})
+
+test("subagent: 连续压缩合并旧摘要，轮次提示只保留当前进度", async () => {
+  const config = makeConfig([{ ...agent, context_window_k: 1 }])
+  const summaries = []
+  const requests = []
+  const llm = {
+    chat: async (messages, { channel }) => {
+      if (channel === "memory") {
+        summaries.push(messages.at(-1).content)
+        return { content: "进展" + summaries.length }
+      }
+      requests.push(messages)
+      if (requests.length > 2) return { content: "完成" }
+      return { tool_calls: [{ id: "call" + requests.length, function: { name: "read", arguments: "{}" } }], usage: { total_tokens: 1100 } }
+    },
+  }
+  await tools.tools.get("subagent").execute({ name: "scout", task: "多步查询" }, { config, llm, tools: fakeTools, event: { self_id: "9", user_id: "1" } })
+  assert.match(summaries[1], /进展1/)
+  assert.equal(requests[2].length, 3)
+  assert.match(requests[2].at(-1).content, /进展2/)
+  assert.match(requests[1].at(-1).runtime_context, /1\/15/)
+  assert.match(requests[2].at(-1).runtime_context, /2\/15/)
+  assert.doesNotMatch(requests[2].at(-1).runtime_context, /1\/15/)
 })
 
 test("subagent: 使用自己的模型配置，留空回退全局", async () => {
@@ -153,6 +217,26 @@ test("subagent: 挂载会话工具时才提示不要重复发送", async () => {
   assert.match(callsLocal[0][0].content, /工具已经直接作用于当前会话/)
 })
 
+test("subagent: 同一注册表按调用方生成描述和参数，执行时复查分配", async () => {
+  const config = makeConfig([agent, { ...agent, name: "private", scope: "worker", description: "后台专用" }, { ...agent, name: "shared", scope: "all", background: true }])
+  const front = frontToolPolicy({ config })
+  const worker = workerToolPolicy(config)
+  const definition = toolPolicy => tools.getDefinitions(["subagent"], { worker: toolPolicy === worker, toolPolicy, config })[0]?.function
+  assert.deepEqual(definition(front).parameters.properties.name.enum, ["scout", "shared"])
+  assert.doesNotMatch(definition(front).description, /后台专用/)
+  assert.deepEqual(definition(worker).parameters.properties.name.enum, ["private", "shared"])
+  assert.doesNotMatch(definition(worker).description, /scout|异步|注入/)
+  assert.match(definition(front).description, /异步/)
+  const ctx = { config, event: { self_id: "9", user_id: "1" }, llm: provider, tools }
+  const denied = await tools.execute("subagent", { name: "private", task: "x" }, { ...ctx, toolPolicy: front })
+  assert.match(denied.error, /子代理不存在/)
+  const workerCtx = { ...ctx, workerState: { taskId: "t" }, toolPolicy: worker }
+  assert.match((await tools.execute("subagent", { name: "scout", task: "x" }, workerCtx)).error, /子代理不存在/)
+  config.aigc.subagents = [agent]
+  assert.equal(definition(worker), undefined)
+  assert.ok((await tools.execute("subagent", { name: "shared", task: "x" }, workerCtx)).error)
+})
+
 test("subagent: 未配置或名称不存在时拒绝", async () => {
   const tool = tools.tools.get("subagent")
   const ctx = { event: { self_id: "9", user_id: "1" }, config: makeConfig([]), llm: provider, tools: fakeTools }
@@ -203,6 +287,34 @@ test("subagent: 每个子代理使用自己的超时时间", async () => {
   const slow = { name: "slow", prompt: "等待", tools: [], timeout_ms: 1000 }
   const ctx = { event: { self_id: "9", user_id: "1" }, config: makeConfig([slow]), llm: slowProvider, tools: fakeTools, logger: globalThis.logger }
   await assert.rejects(() => tools.tools.get("subagent").execute({ name: "slow", task: "等" }, ctx), /超时或已中止/)
+})
+
+test("subagent: 后台取消能中断尚在加载技能的子代理，迟到的结果不会触发模型", async () => {
+  const config = makeConfig([{ ...agent, scope: "worker", skills: ["demo"] }])
+  const loading = Promise.withResolvers()
+  const controller = new AbortController()
+  let chats = 0
+  const ctx = {
+    config,
+    signal: controller.signal,
+    workerState: { taskId: "t" },
+    event: { self_id: "9", user_id: "1" },
+    skills: { list: () => loading.promise },
+    tools,
+    llm: {
+      chat: async () => {
+        chats++
+        return { content: "完成" }
+      },
+    },
+  }
+  const pending = tools.execute("subagent", { name: "scout", task: "查证" }, ctx)
+  controller.abort()
+  const result = await Promise.race([pending, new Promise(resolve => setImmediate(() => resolve({ error: "仍在等待技能" })))])
+  loading.resolve([])
+  await pending
+  assert.match(result.error, /超时或已中止/)
+  assert.equal(chats, 0)
 })
 
 test("subagent: 按子代理技能配置挂载 skill 并注入技能目录", async () => {
