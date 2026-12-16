@@ -79,7 +79,7 @@ async function waitFor(fn, predicate, timeout = 1500) {
 
 const privateEvent = { self_id: "9", user_id: "1", isGroup: false, isPrivate: true, isMaster: false }
 
-test("worker: 同步收取子代理结果，禁止嵌套派发、会话、插件、生命周期和未授权工具", async t => {
+test("worker: 同步收取子代理结果，子代理按自身清单使用无状态工具，禁止嵌套派发、会话、插件和生命周期工具", async t => {
   const database = new Database(":memory:")
   t.after(() => database.close())
   const tools = new ToolRegistry()
@@ -97,7 +97,7 @@ test("worker: 同步收取子代理结果，禁止嵌套派发、会话、插件
     })
   }
   const names = [...tools.tools.keys()]
-  const config = makeConfig({ tools: ["lookup", "direct", "plugin", "lifecycle"] })
+  const config = makeConfig({ tools: [] })
   config.aigc.subagents = [{ name: "helper", scope: "all", background: true, prompt: "核实", tools: names }]
   const calls = []
   const call = (name, args = {}) => ({ id: "id_" + name, function: { name, arguments: JSON.stringify(args) } })
@@ -126,12 +126,12 @@ test("worker: 同步收取子代理结果，禁止嵌套派发、会话、插件
   )
   assert.match(calls[0].messages[0].content, /subagent/)
   assert.match(calls[1].messages[0].content, /后台任务/)
-  assert.deepEqual(calls[1].names, ["lookup"])
-  assert.deepEqual(executed, ["lookup"])
+  assert.deepEqual(calls[1].names, ["lookup", "forbidden"])
+  assert.deepEqual(executed, ["lookup", "forbidden"])
   const rejected = calls[2].messages.filter(m => m.is_error).map(m => m.name)
   assert.deepEqual(
     rejected,
-    names.filter(name => name !== "lookup"),
+    names.filter(name => name !== "lookup" && name !== "forbidden"),
   )
   assert.equal(notices.length, 1)
   assert.equal(notices[0].agent_task.task_id, taskId)

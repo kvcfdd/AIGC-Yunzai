@@ -209,7 +209,7 @@ front_skills: []
 # scope 可选 front（仅前台，缺省值）、worker（仅后台任务）、all（前后台共用）
 # context_window_k 控制单次调用的压缩阈值，单位 k token，默认 700，0 关闭压缩
 # background 仅影响前台调用，默认同步等待，开启后异步执行并将结果注入当前对话
-# 后台任务始终同步等待，只能委派双方工具列表中共有的非会话、非插件工具
+# 后台任务始终同步等待；后台子代理按自身工具清单挂载无会话状态的工具，排除插件与后台生命周期工具
 # max_turns 默认 15，范围 10-150；timeout_ms 默认 180000 毫秒；skills 配置后自动挂载 skill 工具
 subagents:
   - name: as1
