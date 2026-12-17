@@ -4,6 +4,8 @@ import Database from "better-sqlite3"
 import { INJECT_SOURCE, createInjectedEvent, normalizeInjectSource } from "../../lib/ai_core/perception/injected-event.js"
 import { buildUserMessageMeta, CURRENT_TURN } from "../../lib/ai_core/llm/message-builders.js"
 import { SystemPromptBuilder } from "../../lib/ai_core/perception/system-prompt.js"
+import { RequestScheduler } from "../../lib/ai_core/core/request-scheduler.js"
+import { toMessageSegments } from "../../lib/ai_core/output/reply-format.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {}, cyan: s => s, red: s => s }
 globalThis.Bot = { bots: { 9: {} }, prepareEvent: e => e }
@@ -22,6 +24,59 @@ function makeBuilder(event) {
 }
 
 const privateEvent = { self_id: "9", user_id: "1", isGroup: false, isPrivate: true, sender: { nickname: "u" }, _injected: true }
+
+test("inject: 异步子代理群内回传只提醒一次，保留其他 @，与其他注入分开投递", async t => {
+  const sent = []
+  globalThis.segment = { at: qq => ({ type: "at", qq }) }
+  t.after(() => delete globalThis.segment)
+  t.mock.method(Bot, "prepareEvent", e => {
+    e.reply = async msg => {
+      sent.push(msg)
+      return sent.length === 1 ? { error: "发送失败" } : true
+    }
+  })
+  const base = { self_id: "9", user_id: "1", group_id: "100", text: "内容", source: "agent", agent_task: { task_id: "s_test", status: "failed" } }
+  const event = await createInjectedEvent(base, {})
+  assert.match(event.msg, /系统会自动 @1/)
+  await event.reply("失败重试")
+  await Promise.all([event.reply(toMessageSegments("@1 结果 @2 ", event)), event.reply(toMessageSegments("@1 继续", event))])
+  assert.deepEqual(
+    sent
+      .slice(1)
+      .flat()
+      .filter(p => p.type === "at")
+      .map(p => p.qq),
+    ["1", "2"],
+  )
+  assert.match(JSON.stringify(sent[2]), /继续/)
+  const scheduler = new RequestScheduler()
+  scheduler.set(event, { event, controller: new AbortController(), group_id: "100", injected: true, phase: "tools" })
+  assert.equal(scheduler.plan(event, false).action, "wait")
+  for (const change of [{ group_id: undefined }, { agent_task: { task_id: "t_1", status: "done" } }, { source: "schedule" }]) {
+    const other = await createInjectedEvent({ ...base, ...change }, {})
+    assert.doesNotMatch(other.msg, /系统会自动/)
+    await other.reply("不变")
+    assert.equal(sent.at(-1), "不变")
+  }
+})
+
+test("inject: 异步子代理群内回传独立媒体不混入 @ 段，发送失败不额外提醒", async t => {
+  const sent = []
+  globalThis.segment = { at: qq => ({ type: "at", qq }) }
+  t.after(() => delete globalThis.segment)
+  t.mock.method(Bot, "prepareEvent", e => {
+    e.reply = async msg => sent.push(msg) !== 1
+  })
+  const event = await createInjectedEvent({ self_id: "9", user_id: "1", group_id: "100", text: "文件", source: "agent", agent_task: { task_id: "s_test", status: "done" } }, {})
+  const file = { type: "file", file: "test" }
+  assert.equal(await event.reply(file), false)
+  assert.deepEqual(sent, [file])
+  await event.reply(file)
+  await event.reply("完成")
+  assert.deepEqual(sent[1], file)
+  assert.deepEqual(sent[2][0], segment.at("1"))
+  assert.equal(sent[3], "完成")
+})
 
 test("inject: 来源归一化", () => {
   assert.equal(normalizeInjectSource("schedule"), INJECT_SOURCE.SCHEDULE)

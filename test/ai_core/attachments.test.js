@@ -82,6 +82,77 @@ async function waitForDelivery(taskId) {
   assert.fail("等待任务投递超时")
 }
 
+test("异步子代理：前台跨轮追加图片，中止旧模型请求，群聊仅回传新结果并自动 @ 发起人", { timeout: 5000 }, async t => {
+  segment.at = qq => ({ type: "at", qq })
+  const previous = cfg.aigc
+  cfg.aigc = { ...previous, group_history_count: 0, subagents: [{ name: "review", prompt: "看图", tools: [], background: true }] }
+  const e = { self_id: "local", user_id: "123", group_id: "456", isGroup: true, sender: { nickname: "测试" } }
+  t.after(() => {
+    ai.requestScheduler.abort(e)
+    cfg.aigc = previous
+    delete segment.at
+  })
+  sent.length = 0
+  const old = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const delivered = Promise.withResolvers()
+  const original = await fixture()
+  const subRequests = []
+  let task_id, runtime, payload, oldSignal
+  ai.provider.chat = async (messages, { channel, signal }) => {
+    const last = messages.at(-1)
+    if (channel === "subagent") {
+      subRequests.push(messages)
+      if (subRequests.length === 1) {
+        oldSignal = signal
+        started.resolve()
+        return old.promise
+      }
+      return { content: "新图结果" }
+    }
+    if (last.role === "tool") {
+      task_id ||= last.content.match(/s_[a-f0-9]{20}/)?.[0]
+      return { content: "收到" }
+    }
+    if (last.content.includes("<agent_task")) {
+      payload = last.content
+      return { content: "新图结果" }
+    }
+    if (last.attachments?.length) {
+      runtime = last.runtime_context
+      return call("subagent", { name: "review", task_id, task: "再看这张图", attachments: last.attachments })
+    }
+    return call("subagent", { name: "review", task: "看图<task>" })
+  }
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", event => {
+    prepare(event)
+    const send = event.reply
+    event.reply = async msg => {
+      await send(msg)
+      delivered.resolve()
+      return true
+    }
+  })
+  await ai.dialogue.run({ event: e, userMsg: "看图", reply: async () => true })
+  assert.ok(task_id)
+  await started.promise
+  await ai.dialogue.run({ event: { ...e, message: [{ type: "image", file: original }] }, userMsg: "补充[图片]", reply: async () => true })
+  assert.ok(runtime.includes(`task_id="${task_id}"`))
+  assert.match(runtime, /看图&lt;task&gt;/)
+  assert.equal(oldSignal.aborted, true)
+  await delivered.promise
+  old.resolve({ content: "旧结果" })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(subRequests.length, 2)
+  assert.equal(subRequests[1][1].content, "看图<task>")
+  assert.match(subRequests[1].at(-1).content, /再看这张图/)
+  assert.equal(subRequests[1].at(-1).images.length, 1)
+  assert.match(payload, /系统会自动 @123/)
+  assert.match(payload, /新图结果/)
+  assert.deepEqual(sent, [[{ type: "at", qq: "123" }, " ", "新图结果"]])
+})
+
 test("附件：前台选择原图 → 后台按指定顺序看图 → MCP 返回新图 → 前台按 ID 发送，静默回复也能确认投递", async () => {
   sent.length = 0
   const originals = await Promise.all([fixture(), fixture(), fixture()])

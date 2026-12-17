@@ -1,6 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import tools from "../../lib/ai_core/tools/tool-registry.js"
+import { RequestScheduler } from "../../lib/ai_core/core/request-scheduler.js"
+import { activeSubagents } from "../../lib/ai_core/core/background-subagents.js"
 import { frontToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
 import "../../lib/ai_core/tools/builtin/SubagentTool.js"
 
@@ -227,6 +229,8 @@ test("subagent: 同一注册表按调用方生成描述和参数，执行时复�
   assert.deepEqual(definition(worker).parameters.properties.name.enum, ["private", "shared"])
   assert.doesNotMatch(definition(worker).description, /scout|异步|注入/)
   assert.match(definition(front).description, /异步/)
+  assert.ok(definition(front).parameters.properties.task_id)
+  assert.equal(definition(worker).parameters.properties.task_id, undefined)
   const ctx = { config, event: { self_id: "9", user_id: "1" }, llm: provider, tools }
   const denied = await tools.execute("subagent", { name: "private", task: "x" }, { ...ctx, toolPolicy: front })
   assert.match(denied.error, /子代理不存在/)
@@ -420,4 +424,107 @@ test("subagent: 后台异步失败时注入失败通知", async () => {
   await waitNotice(notices)
   assert.equal(notices[0].agent_task.status, "failed")
   assert.match(notices[0].text, /网络中断/)
+})
+
+const background = { ...agent, scope: "all", background: true }
+const group = { self_id: "9", user_id: "1", isGroup: true, group_id: "100" }
+const delegate = (ctx, args) => tools.tools.get("subagent").execute({ name: background.name, task: "查询", ...args }, ctx)
+
+test("subagent: 追加绑定会话和代理，失效 ID 不能重新派发，结束对话静默取消", async () => {
+  const scheduler = new RequestScheduler()
+  const started = Promise.withResolvers()
+  const old = Promise.withResolvers()
+  const notices = []
+  const ctx = {
+    event: group,
+    config: makeConfig([background, { ...background, name: "other" }]),
+    tools: fakeTools,
+    llm: {
+      chat: (_, { signal }) => {
+        started.resolve(signal)
+        return old.promise
+      },
+    },
+    injectMessage: p => notices.push(p),
+  }
+  const result = await delegate(ctx)
+  const signal = await started.promise
+  const [{ id: task_id }] = activeSubagents(group)
+  assert.ok(result.includes(task_id))
+  for (const change of [{ self_id: "8" }, { user_id: "2" }, { group_id: "101" }, { isGroup: false }, { isMaster: true }, { _injected: true }]) {
+    const event = { ...group, ...change }
+    assert.deepEqual(activeSubagents(event), [])
+    await assert.rejects(delegate({ ...ctx, event }, { task_id }), /无权追加/)
+  }
+  await assert.rejects(delegate(ctx, { name: "other", task_id }), /无权追加/)
+  await assert.rejects(delegate({ ...ctx, isAmbient: true }, { task_id }), /无权追加/)
+  await assert.rejects(delegate({ ...ctx, workerState: {} }, { task_id }), /仅前台/)
+  await assert.rejects(delegate(ctx, { task_id: "s_00000000000000000000" }), /无权追加/)
+  assert.match(await delegate({ ...ctx, isAmbient: true }), /旁听模式不能派发异步子代理/)
+  assert.match(await delegate({ ...ctx, isAmbient: true }, { task_id: "   " }), /旁听模式不能派发异步子代理/)
+  scheduler.abort({ ...group, group_id: "101" })
+  assert.equal(signal.aborted, false)
+  scheduler.abort(group)
+  assert.equal(signal.aborted, true)
+  old.resolve({ content: "旧结果" })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(notices, [])
+  assert.deepEqual(activeSubagents(group), [])
+  await assert.rejects(delegate(ctx, { task_id }), /已结束/)
+})
+
+test("subagent: 工具执行期间连续追加，工具只执行一次，按顺序补齐附件后再请求模型", async () => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const notices = []
+  const requests = []
+  let executions = 0
+  const ctx = {
+    event: group,
+    config: makeConfig([background]),
+    llm: {
+      chat: async messages => {
+        requests.push(messages)
+        if (requests.length === 1) return { tool_calls: [{ id: "c", function: { name: "read", arguments: "{}" } }] }
+        return { content: "已更新" }
+      },
+    },
+    tools: {
+      ...fakeTools,
+      execute: async () => {
+        executions++
+        started.resolve()
+        await release.promise
+        return { result: "资料" }
+      },
+    },
+    attachments: {
+      hydrate: async message => {
+        if (message.content === "无效附件") throw new Error("附件不可用")
+        await new Promise(resolve => setImmediate(resolve))
+        return { ...message, images: ["preview"] }
+      },
+    },
+    injectMessage: p => notices.push(p),
+  }
+  await delegate(ctx)
+  await started.promise
+  const [{ id: task_id }] = activeSubagents(group)
+  const attachments = ["img_" + "a".repeat(24)]
+  await assert.rejects(delegate(ctx, { task_id, task: "无效附件", attachments }), /附件不可用/)
+  const one = delegate(ctx, { task_id, task: "参考图", attachments })
+  const two = delegate(ctx, { task_id, task: "仅看左边" })
+  release.resolve()
+  await Promise.all([one, two])
+  await waitNotice(notices)
+  assert.equal(executions, 1)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(
+    requests[1].slice(-3).map(m => m.content),
+    ["资料", "参考图", "仅看左边"],
+  )
+  assert.deepEqual(requests[1].at(-2).images, ["preview"])
+  assert.equal(notices[0].agent_task.task_id, task_id)
+  assert.deepEqual(activeSubagents(group), [])
+  await assert.rejects(delegate(ctx, { task_id }), /已结束/)
 })

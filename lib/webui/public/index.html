@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#f3f6f6" />
     <title>Yunzai 控制台</title>
     <link rel="stylesheet" href="/yunzai/style.css" />
-    <link rel="icon" href="/yunzai/mark.svg" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/yunzai/mark.svg?v=2" />
   </head>
   <body>
     <div id="gate" class="gate" hidden>
@@ -91,13 +91,13 @@
             <p id="config-description" class="toolbar-desc" hidden></p>
           </div>
           <div class="toolbar-actions">
-            <button class="icon-button" data-theme-toggle type="button" aria-label="切换主题"></button>
             <select id="section-jump" aria-label="跳转到配置分区" hidden></select>
             <div class="segmented" role="tablist" aria-label="编辑模式" data-mode="form">
               <button type="button" data-mode="form" class="active" role="tab" aria-selected="true">表单</button>
               <button type="button" data-mode="yaml" role="tab" aria-selected="false">YAML</button>
             </div>
             <button id="save" class="button primary" type="button" disabled>保存</button>
+            <button class="icon-button" data-theme-toggle type="button" aria-label="切换主题"></button>
           </div>
           <div class="form-nav" id="form-nav" hidden>
             <nav id="form-categories" aria-label="配置分类"></nav>
@@ -121,7 +121,7 @@
       </main>
     </div>
 
-    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
     <div id="toast" class="toast" role="status" aria-live="polite" hidden>
       <span id="toast-icon" class="toast-icon" aria-hidden="true"></span>
       <span id="toast-text" class="toast-text"></span>
