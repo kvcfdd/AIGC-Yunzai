@@ -2,7 +2,7 @@
 enable: false
 
 # 私聊开关
-private_chat_enable: true
+private_chat_enable: false
 
 # 群里裸 @bot 是否触发LLM
 reply_on_bare_at: false
@@ -17,7 +17,7 @@ qq_blacklist:
 
 # 前缀过滤(这并不能拦住自动回复，这只是个示例，但LLM本身可以察觉并自行停止回复)
 prefix_filter:
-  - "[自动回复]"
+  - "#"
 
 # 本地代理地址，如 http://127.0.0.1:7890
 proxy:
@@ -211,39 +211,7 @@ front_skills: []
 # background 仅影响前台调用，默认同步等待。开启后可向运行中的任务追加要求和附件，结果回传群聊时自动 @ 发起人
 # 后台任务始终同步等待；后台子代理按自身工具清单挂载无会话状态的工具，排除插件与后台生命周期工具
 # max_turns 默认 15，范围 10-150；timeout_ms 默认 180000 毫秒；skills 配置后自动挂载 skill 工具
-subagents:
-  - name: as1
-    description: 互联网搜索助手
-    scope: all
-    prompt: |
-      你负责互联网检索与资料整理。需要实时信息时使用 web_search 和 web_fetch 查证，
-      只返回与任务相关的事实、链接和出处；未查到的内容如实说明，不要编造。
-    model_config:
-    adapter:
-    background: false
-    context_window_k: 700
-    max_turns: 15
-    timeout_ms: 180000
-    skills: []
-    tools:
-      - web_fetch
-      - web_search
-  - name: memory
-    description: 记忆检索助手
-    scope: front
-    prompt: |
-      你负责根据需要检索出用户对应的长期记忆，并原样返回，
-      不要修改，也不要编造，没有就是没有不要反复重试。
-    model_config:
-    adapter:
-    background: false
-    context_window_k: 700
-    max_turns: 15
-    timeout_ms: 180000
-    skills: []
-    tools:
-      - memory_search
-      - memory_read
+subagents: []
 
 # 后台任务：前台保留人格与轻量工具，干活交给独立执行器
 worker:
