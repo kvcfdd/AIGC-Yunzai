@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildMessageParams, convertMessages, parseMessage } from "../../lib/ai_core/llm/anthropic/adapter.js"
 import { markAnimatedFrames } from "../../lib/ai_core/media/animated.js"
-import { STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 
 const tools = [{ type: "function", function: { name: "f", description: "d", parameters: { type: "object", properties: {} } } }]
 
@@ -44,11 +44,11 @@ test("anthropic: 消息转换与工具结果分组", () => {
   )
 })
 
-test("anthropic: runtime_context 作为 user 最后一个 block", () => {
-  const out = convertMessages([{ role: "user", content: "hi", runtime_context: "<Real_time_status>x</Real_time_status>" }])
-  const last = out.messages[0].content.at(-1)
-  assert.equal(last.type, "text")
-  assert.equal(last.text, "<Real_time_status>x</Real_time_status>")
+test("anthropic: 动态环境位于用户正文前", () => {
+  const out = convertMessages([{ role: "user", content: "hi", [RUNTIME_CONTEXT]: "<Real_time_status>x</Real_time_status>" }])
+  const first = out.messages[0].content[0]
+  assert.equal(first.type, "text")
+  assert.equal(first.text, "<Real_time_status>x</Real_time_status>")
 })
 
 test("anthropic: 连续同角色合并 + tool_result 在前", () => {

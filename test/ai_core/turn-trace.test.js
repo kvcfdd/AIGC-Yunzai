@@ -54,23 +54,6 @@ test("turn-trace: 中间输出为 [NO_REPLY] 时不转发", () => {
   assert.doesNotMatch(nodes.join("\n"), /\[NO_REPLY\]/)
 })
 
-test("turn-trace: 已即时发送的中间输出不再重复", () => {
-  const sent = {
-    role: "assistant",
-    content: "我先搜一下",
-    reasoning_content: "需要先搜索",
-    tool_calls: [{ function: { name: "web_search", arguments: '{"query":"x"}' } }],
-  }
-  Object.defineProperty(sent, "interim_sent", { value: true, enumerable: false })
-  const text = buildTurnTrace([sent, { role: "tool", name: "web_search", content: "搜索结果" }, { role: "assistant", content: "最终答复" }]).join("\n")
-
-  assert.doesNotMatch(text, /【中间输出】/)
-  assert.doesNotMatch(text, /我先搜一下/)
-  assert.match(text, /需要先搜索/)
-  assert.match(text, /【调用工具】web_search/)
-  assert.match(text, /【工具结果】web_search\n搜索结果/)
-})
-
 test("turn-trace: 无思考无工具时仅转发 token 汇总", () => {
   const nodes = buildTurnTrace(
     [

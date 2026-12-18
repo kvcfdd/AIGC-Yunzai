@@ -6,7 +6,7 @@ import { describeApiError } from "../../lib/ai_core/llm/gemini/http.js"
 import { convertToInteractions, parseInteractionSteps } from "../../lib/ai_core/llm/gemini/interactions.js"
 import { collectApiKeys } from "../../lib/ai_core/llm/api-keys.js"
 import { markAnimatedFrames } from "../../lib/ai_core/media/animated.js"
-import { CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 
 const toolDefs = [{ type: "function", function: { name: "f", description: "d", parameters: { type: "object", properties: {} } } }]
 
@@ -45,7 +45,7 @@ test("gemini: 请求参数映射", () => {
   )
 })
 
-test("gemini: 当前轮 user 不加时间前缀，历史轮加", () => {
+test("gemini: 当前发言不带时间前缀，历史回放使用分钟级前缀", () => {
   const time = new Date(2024, 0, 2, 3, 4, 5).getTime()
   const { input } = convertToInteractions(
     [
@@ -56,7 +56,7 @@ test("gemini: 当前轮 user 不加时间前缀，历史轮加", () => {
     null,
   )
   const userInputs = input.filter(step => step.type === "user_input")
-  assert.equal(userInputs[0].content[0].text, "[2024-01-02 03:04:05 私聊] history")
+  assert.equal(userInputs[0].content[0].text, "[2024-01-02 03:04 私聊] history")
   assert.equal(userInputs[1].content[0].text, "current")
 })
 
@@ -92,10 +92,10 @@ test("gemini: 工具结果里的 status_bar 是独立 part，user 插话在其�
   assert.equal(user.content[0].text, "插话")
 })
 
-test("gemini: runtime_context 作为 user_input 最后一段", () => {
-  const { params } = buildInteractionParams([{ role: "user", content: "hi", runtime_context: "<Real_time_status>x</Real_time_status>" }], {}, { model: "gemini-test" }, {})
+test("gemini: 动态环境位于用户正文前", () => {
+  const { params } = buildInteractionParams([{ role: "user", content: "hi", [RUNTIME_CONTEXT]: "<Real_time_status>x</Real_time_status>" }], {}, { model: "gemini-test" }, {})
   const user = params.input.find(item => item.type === "user_input")
-  assert.deepEqual(user.content.at(-1), { type: "text", text: "<Real_time_status>x</Real_time_status>" })
+  assert.deepEqual(user.content[0], { type: "text", text: "<Real_time_status>x</Real_time_status>" })
 })
 
 test("gemini: 旁听不返回思考摘要", () => {

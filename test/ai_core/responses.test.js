@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildResponseParams, convertMessages, parseResponse } from "../../lib/ai_core/llm/responses/adapter.js"
 import { markAnimatedFrames } from "../../lib/ai_core/media/animated.js"
-import { STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 
 const tools = [{ type: "function", function: { name: "f", description: "d", parameters: { type: "object", properties: {} } } }]
 
@@ -32,9 +32,9 @@ test("responses: 消息转换", () => {
   assert.equal(out.input[3].output, "ok")
 })
 
-test("responses: runtime_context 作为 user 最后一段", () => {
-  const out = convertMessages([{ role: "user", content: "hi", runtime_context: "<Real_time_status>x</Real_time_status>" }])
-  assert.deepEqual(out.input[0].content.at(-1), { type: "input_text", text: "<Real_time_status>x</Real_time_status>" })
+test("responses: 动态环境位于用户正文前", () => {
+  const out = convertMessages([{ role: "user", content: "hi", [RUNTIME_CONTEXT]: "<Real_time_status>x</Real_time_status>" }])
+  assert.deepEqual(out.input[0].content[0], { type: "input_text", text: "<Real_time_status>x</Real_time_status>" })
 })
 
 test("responses: 连续 user 消息合并", () => {

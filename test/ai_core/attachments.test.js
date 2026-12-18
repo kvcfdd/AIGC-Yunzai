@@ -1,3 +1,4 @@
+import { HISTORY_SUMMARY, RUNTIME_CONTEXT } from "../../lib/ai_core/llm/message-builders.js"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { readFile, rm, writeFile, mkdir } from "node:fs/promises"
@@ -119,7 +120,7 @@ test("异步子代理：前台跨轮追加图片，中止旧模型请求，群�
       return { content: "新图结果" }
     }
     if (last.attachments?.length) {
-      runtime = last.runtime_context
+      runtime = last[RUNTIME_CONTEXT]
       return call("subagent", { name: "review", task_id, task: "再看这张图", attachments: last.attachments })
     }
     return call("subagent", { name: "review", task: "看图<task>" })
@@ -480,12 +481,7 @@ test("附件：历史压缩时即使模型漏掉 ID 或摘要失败，仍保留�
     )
     await context.beforeRequest([], () => {})
     assert.equal(context.snapshot().baseMessages.length, 0)
-    assert.ok(
-      context
-        .requestMessages()
-        .at(-1)
-        .content.includes("[附件索引 " + id + "]"),
-    )
+    assert.ok(context.requestMessages()[0][HISTORY_SUMMARY].includes("[附件索引 " + id + "]"))
   }
 })
 

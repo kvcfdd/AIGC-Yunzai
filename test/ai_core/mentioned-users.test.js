@@ -6,7 +6,7 @@ globalThis.logger = new Proxy(function () {}, { get: () => () => {}, apply: () =
 globalThis.Bot = { gml: new Map(), pickMember: () => null, aigc: { injectMessage() {} } }
 
 const { SystemPromptBuilder } = await import("../../lib/ai_core/perception/system-prompt.js")
-const { addNote } = await import("../../lib/ai_core/memory/note-store.js")
+const { addNote, updateNote } = await import("../../lib/ai_core/memory/note-store.js")
 
 function setup(t) {
   const database = new Database(":memory:")
@@ -49,13 +49,15 @@ function makeBuilder(event, master = { 9: ["222"] }, database = null) {
 
 test("mentioned users: 当前发言人后注入被 @ 用户信息与画像", async t => {
   const database = setup(t)
-  addNote(database, { selfId: "9", scope: "user", ownerId: "222", content: "喜欢猫", category: "preference" })
-  addNote(database, { selfId: "9", scope: "user", ownerId: "222", content: "讨厌香菜", category: "preference" })
+  updateNote(database, addNote(database, { selfId: "9", scope: "user", ownerId: "222", content: "喜欢猫", category: "preference" }).id, { visibility: "public" })
+  updateNote(database, addNote(database, { selfId: "9", scope: "user", ownerId: "222", content: "讨厌香菜", category: "preference" }).id, { visibility: "public" })
 
+  addNote(database, { selfId: "9", scope: "user", ownerId: "222", content: "私聊秘密" })
   const event = makeEvent({ members: { 222: { card: "小明", nickname: "Bob", role: "admin", title: "头衔" } } })
   const runtime = await makeBuilder(event, { 9: ["222"] }, database).buildRuntimeContext(false, {})
 
   assert.match(runtime, /<mentioned name="小明" qq="222" role="group_admin,bot_owner">喜欢猫；讨厌香菜<\/mentioned>/)
+  assert.doesNotMatch(runtime, /私聊秘密/)
   assert.ok(runtime.indexOf("当前发言人:") < runtime.indexOf("<mentioned "))
   assert.doesNotMatch(runtime, /<mentioned_users>/)
   assert.doesNotMatch(runtime, /qq="9"/)

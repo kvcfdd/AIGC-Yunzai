@@ -3,8 +3,10 @@ import assert from "node:assert/strict"
 import Database from "better-sqlite3"
 import { initSchema, dropLegacyMessageFtsTriggers } from "../../lib/ai_core/memory/schema.js"
 import { ConversationStore } from "../../lib/ai_core/memory/sqlite-store.js"
+import { summarizeDaily } from "../../lib/ai_core/memory/daily-summary.js"
 import * as noteStore from "../../lib/ai_core/memory/note-store.js"
 import * as summaryStore from "../../lib/ai_core/memory/summary-store.js"
+import { recentOwners, rememberRecent } from "../../lib/ai_core/memory/recent.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
@@ -204,6 +206,67 @@ test("clearAllUserNotes 分批删除用户便签并保留群便签", async () =>
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_memory_note WHERE scope = 'user'").get().n, 0)
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM aigc_memory_note WHERE scope = 'group'").get().n, 300, "群便签不属于个人记忆")
   db.close()
+})
+
+test("清空全部记忆时分批移除近期摘录，保留清理期间的新发言", async t => {
+  const db = new Database(":memory:")
+  t.after(() => db.close())
+  const record = user_id => rememberRecent(db, { ...sid, user_id }, 1, [{ role: "user", content: "本周开会安排" }])
+  for (let i = 0; i < 601; i++) record(String(i))
+  const clearing = summaryStore.clearAllUserMemory({ database: db })
+  await new Promise(resolve => setImmediate(resolve))
+  const remaining = recentOwners(db).length
+  record("new")
+  await clearing
+  assert.ok(remaining > 0 && remaining < 601, "批次间应有机会处理其他消息")
+  assert.deepEqual(recentOwners(db), [{ ...sid, user_id: "new", recent: 1 }])
+})
+
+function batchCache(db) {
+  summaryStore.ensureSchema(db)
+  const insert = db.prepare("INSERT INTO aigc_memory_batch(self_id,user_id,day,digest,output,created_at) VALUES(?,?,'2026-11-01',?,'[]',?)")
+  return (digest, time, owner = sid) => insert.run(owner.self_id, owner.user_id, String(digest), time)
+}
+
+test("清除个人记忆时分批清理整理缓存，保留其他用户和清理开始后的缓存", async t => {
+  const db = new Database(":memory:")
+  t.after(() => db.close())
+  const record = batchCache(db)
+  const now = Date.now()
+  record("other", now, { ...sid, user_id: "2" })
+  // 让最大行号排在用户索引的最前面，覆盖 SQLite 重用已删除行号的情况。
+  for (let i = 600; i >= 0; i--) record(String(i).padStart(3, "0"), now)
+  const clearing = summaryStore.clearUserMemory(sid, { database: db, now })
+  await new Promise(resolve => setImmediate(resolve))
+  const remaining = db.prepare("SELECT count(*) FROM aigc_memory_batch").pluck().get()
+  record("new", now + 1)
+  await clearing
+  assert.ok(remaining > 1 && remaining < 602)
+  assert.deepEqual(db.prepare("SELECT digest FROM aigc_memory_batch ORDER BY digest").pluck().all(), ["new", "other"])
+})
+
+test("每日整理分批清除过期摘录和整理缓存，保持各自的保留期限", async t => {
+  const db = new Database(":memory:")
+  t.after(() => db.close())
+  const record = batchCache(db)
+  const now = Date.now()
+  const recentCutoff = now - 3 * 86400000
+  const batchCutoff = now - 7 * 86400000
+  const remember = (user_id, at) => rememberRecent(db, { ...sid, user_id }, 1, [{ role: "user", content: "本周开会安排" }], at)
+  for (let i = 0; i < 601; i++) {
+    remember(String(i), recentCutoff)
+    record(i, batchCutoff - 1)
+  }
+  remember("keep", recentCutoff + 1)
+  record("keep", batchCutoff)
+  const running = summarizeDaily({ database: db, config: { aigc: { memory: { enable: true } } }, provider: {}, messageStore: { usersWithMessages: () => [] }, now })
+  await new Promise(resolve => setImmediate(resolve))
+  const counts = db.prepare("SELECT (SELECT count(*) FROM aigc_memory_recent) AS recent, (SELECT count(*) FROM aigc_memory_batch) AS batches").get()
+  await running
+  assert.ok(counts.recent > 1 && counts.recent < 602)
+  assert.ok(counts.batches > 1 && counts.batches < 602)
+  assert.deepEqual(db.prepare("SELECT user_id FROM aigc_memory_recent").pluck().all(), ["keep"])
+  assert.deepEqual(db.prepare("SELECT digest FROM aigc_memory_batch").pluck().all(), ["keep"])
 })
 
 test("clearAllStories 按批次删除", async () => {

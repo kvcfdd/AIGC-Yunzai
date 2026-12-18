@@ -37,8 +37,10 @@ test("system prompt: system_policies 只声明最外层系统标签", async () =
   const prompt = await builder.buildSystemPrompt()
   for (const tag of ["Real_time_status", "ambient_notice", "agent_task", "schedule_task", "injected_message"]) assert.match(prompt, new RegExp(`<${tag}>`))
   for (const tag of ["recalled_memory", "permission_policy", "notice", "payload", "chat_context", "current_time"]) assert.doesNotMatch(prompt, new RegExp(`<${tag}>`))
-  assert.match(prompt, /应按对应行为提示自然使用或转述/)
-  assert.match(prompt, /`<context_summary>`、`<tool_call_summary>`/)
+  assert.match(prompt, /可按对应提示自然处理/)
+  assert.match(prompt, /<conversation_memory>.*回忆可能有误.*<tool_call_summary>.*只作背景/)
+  assert.doesNotMatch(prompt, /<context_summary>/)
+  assert.doesNotMatch(prompt, /日常交流按角色|worker_policy/)
   assert.match(prompt, /附件 ID、`\[附件 \.\.\.\]`、`\[附件索引 \.\.\.\]`/)
 })
 
@@ -88,12 +90,12 @@ test("system prompt: system_policies 不出现在运行时上下文", async () =
   assert.equal(runtime.includes("system_policies"), false)
 })
 
-test("system prompt: 状态栏背景资料在前，触发提示在后", async () => {
+test("system prompt: 状态栏末尾保留交流对象和时间，空便签省略", async () => {
   const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: registry([["read", { capabilities: ["workspace"] }]]), config: workspaceConfig })
   const runtime = await builder.buildRuntimeContext(false, {})
-  assert.ok(runtime.indexOf("<persistent_memory>") < runtime.indexOf("<chat_context>"))
+  assert.doesNotMatch(runtime, /<persistent_memory>/)
   assert.ok(runtime.indexOf("<chat_context>") < runtime.indexOf("<current_time>"))
-  assert.ok(runtime.indexOf("<current_time>") < runtime.indexOf("<workspace_context>"))
+  assert.ok(runtime.indexOf("<workspace_context>") < runtime.indexOf("<chat_context>"))
 })
 
 test("system prompt: 前台技能完全由 front_skills 选择", async () => {
@@ -107,7 +109,7 @@ test("system prompt: 前台技能完全由 front_skills 选择", async () => {
   const skillTools = registry([["skill"]])
   const pluginConfig = { aigc: { system_prompt: "persona", front_skills: ["plugin-skill"] } }
   const plugin = await new SystemPromptBuilder({ database, event, skills, tools: skillTools, config: pluginConfig, toolPolicy: frontToolPolicy({ config: pluginConfig }) }).buildSystemPrompt()
-  assert.match(plugin, /<skill_protocol>/)
+  assert.doesNotMatch(plugin, /<skill_protocol>/)
   assert.match(plugin, /<skill name="plugin-skill">插件技能<\/skill>/)
   assert.doesNotMatch(plugin, /<skill name="builtin-skill"/)
   assert.doesNotMatch(plugin, /<skill name="user-skill"/)

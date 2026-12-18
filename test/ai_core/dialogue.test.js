@@ -1,9 +1,12 @@
+import cfg from "../../lib/config/config.js"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { createDialogue } from "../../lib/ai_core/core/dialogue.js"
 import { RequestScheduler } from "../../lib/ai_core/core/request-scheduler.js"
 import { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
-import { CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, CURRENT_TURN, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+
+cfg.db = { storage: ":memory:" }
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 globalThis.Bot = { gml: new Map(), pickMember: () => null, aigc: { injectMessage() {} }, makeForwardMsg: async forwardMsg => forwardMsg.map(item => item.message?.data?.text ?? "") }
@@ -153,7 +156,7 @@ test("dialogue: 落盘后到达的打断不再阻止发送", async () => {
   assert.deepEqual(calls.sent, ["最终回复"], "落盘即本轮结束，之后的打断不影响发送")
 })
 
-test("dialogue: 自动分条按顺序发送中间文本与终稿", async () => {
+test("dialogue: 中间输出写入历史但不发送，终稿按分条发送", async () => {
   let round = 0
   const provider = {
     async chat() {
@@ -166,10 +169,11 @@ test("dialogue: 自动分条按顺序发送中间文本与终稿", async () => {
       return { content: "最终回复\n\n补充一句" }
     },
   }
+  const stored = []
   const memory = {
     sessionKey: () => ({ self_id: "s", user_id: "u" }),
     getMessages: async () => ({ messages: [], summary: "" }),
-    appendRound: async () => {},
+    appendRound: async (_, msgs) => stored.push(msgs),
   }
   const tools = { getDefinitions: () => [], execute: async () => ({ result: "工具结果" }) }
   const skills = { list: async () => [], get: async () => null }
@@ -191,44 +195,80 @@ test("dialogue: 自动分条按顺序发送中间文本与终稿", async () => {
 
   assert.deepEqual(
     sent.map(c => c.msg),
-    ["先查一下", "马上来", "最终回复", "补充一句"],
-    "中间文本与终稿按连续换行分条，顺序正确且无重复",
+    ["最终回复", "补充一句"],
+    "中间文本不对外发送，终稿按连续换行分条",
   )
   assert.deepEqual(
     sent.map(c => c.quote),
-    [false, false, false, false],
-    "中间文本不引用，10 秒内返回的终稿也不引用",
+    [false, false],
+    "10 秒内返回的终稿不引用",
+  )
+  assert.ok(
+    stored[0].some(m => m.role === "assistant" && m.content === "先查一下\n\n马上来" && m.tool_calls?.length),
+    "中间文本正常入库",
   )
 })
 
-test("dialogue: 回复耗时超过 10 秒时引用触发消息", async () => {
-  const realNow = Date.now
-  try {
-    let now = realNow()
-    Date.now = () => now
-    const provider = {
-      async chat() {
+test("dialogue: 中间输出与终稿同文时不发中间输出，历史保留两条", async t => {
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const responses = []
+  const stored = []
+  const dialogue = createDialogue({
+    provider: { chat: async () => responses.shift() },
+    memory: { sessionKey: () => "s:u", getMessages: async () => ({}), appendRound: async (_, msgs) => stored.push(msgs) },
+    tools: {
+      getDefinitions: () => [],
+      execute: async () => {
         now += 10_001
-        return { content: "慢回复" }
+        return { result: "ok" }
       },
-    }
-    const memory = {
-      sessionKey: () => ({ self_id: "s", user_id: "u" }),
-      getMessages: async () => ({ messages: [], summary: "" }),
-      appendRound: async () => {},
-    }
-    const tools = { getDefinitions: () => [], execute: async () => ({}) }
-    const skills = { list: async () => [], get: async () => null }
-    const config = { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini" } }
-    const dialogue = createDialogue({ provider, memory, tools, skills, scheduler: new RequestScheduler(), config, redis: {} })
-    const event = { self_id: "s", user_id: "u", group_id: "g", isGroup: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
+    },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini", auto_split_max_chars: 200 } },
+    redis: {},
+  })
+  const event = { self_id: "s", user_id: "u", group_id: "g", isGroup: true, message: [] }
+  const sent = []
+  responses.push({ content: "已收到", tool_calls: [{ id: "c1", type: "function", function: { name: "slow", arguments: "{}" } }] }, { content: "已收到" })
+  assert.equal(await dialogue.run({ event, userMsg: "hi", reply: async (msg, quote) => sent.push({ msg, quote }) }), true)
+  assert.deepEqual(sent, [{ msg: "已收到", quote: true }], "中间输出不发送，慢工具后的终稿引用触发消息")
+  assert.equal(stored[0].filter(m => m.role === "assistant" && m.content === "已收到").length, 2, "中间输出与终稿都写入历史")
+})
+
+test("dialogue: 群聊终稿分条跨过 10 秒时只发一组，开始发送时超过 10 秒才引用首段", async t => {
+  let now = Date.now()
+  t.mock.method(Date, "now", () => now)
+  const timeout = setTimeout
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    if (ms < 1000 || ms >= 2000) return timeout(fn, ms, ...args)
+    now += ms
+    return timeout(fn, 0, ...args)
+  })
+  const event = { self_id: "s", user_id: "u", group_id: "g", isGroup: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
+  for (const elapsed of [9999, 10_000, 10_001]) {
+    const dialogue = createDialogue({
+      provider: {
+        async chat() {
+          now += elapsed
+          return { content: "答复上段\n\n答复下段" }
+        },
+      },
+      memory: { sessionKey: () => "s:u", getMessages: async () => ({}), appendRound: async () => {} },
+      tools: { getDefinitions: () => [] },
+      skills: { list: async () => [] },
+      scheduler: new RequestScheduler(),
+      config: { aigc: { models: [{ name: "test", model: "test-model" }], model_config: "test", adapter: "gemini", auto_split_max_chars: 200 } },
+      redis: {},
+    })
     const sent = []
-
-    await dialogue.run({ event, userMsg: "hi", isAmbient: false, reply: async (msg, quote) => sent.push({ msg, quote }) })
-
-    assert.deepEqual(sent, [{ msg: "慢回复", quote: true }], "超过 10 秒的回复引用触发消息")
-  } finally {
-    Date.now = realNow
+    const reply = async (msg, quote) => sent.push({ msg, quote })
+    await dialogue.run({ event, userMsg: "hi", reply })
+    assert.deepEqual(sent, [
+      { msg: "答复上段", quote: elapsed > 10_000 },
+      { msg: "答复下段", quote: false },
+    ])
   }
 })
 
@@ -399,7 +439,7 @@ test("dialogue: 模型生成中插话打断旧请求，用旧+新输入和新环
     ["第一条", "第二条"],
     "新请求包含旧+新 user",
   )
-  assert.ok(seen[1].findLast(m => m.role === "user")?.runtime_context, "新请求带新的环境上下文")
+  assert.ok(seen[1].findLast(m => m.role === "user")?.[RUNTIME_CONTEXT], "新请求带新的环境上下文")
   assert.equal(sent.length, 1)
   assert.equal(sent[0], "最终回复")
   assert.deepEqual(
@@ -475,7 +515,7 @@ test("dialogue: 工具返回后的模型请求中插话也会打断，保留工�
     ["第一条", "第二条"],
     "新请求包含旧 user 和新 user",
   )
-  assert.equal(carriedUsers[0][CURRENT_TURN], undefined, "被合并的旧 user 恢复时间前缀")
+  assert.equal(carriedUsers[0][CURRENT_TURN], undefined, "被合并的旧 user 不保留当前轮标记")
   assert.equal(carriedUsers[1][CURRENT_TURN], true, "最新 user 携带环境上下文")
   assert.ok(
     seen[2].some(m => m.role === "tool"),
@@ -572,8 +612,8 @@ test("dialogue: 工具阶段插话后模型阶段再插话，保留工具上下�
     "旧工具结果保留",
   )
   const users = seen[2].filter(m => m.role === "user")
-  assert.equal(users.find(m => m.content === "第二条")?.runtime_context, undefined, "旧插入 user 的环境不保留")
-  assert.ok(users.find(m => m.content === "第三条")?.runtime_context, "最新 user 带新环境")
+  assert.equal(users.find(m => m.content === "第二条")?.[RUNTIME_CONTEXT], undefined, "旧插入 user 的环境不保留")
+  assert.ok(users.find(m => m.content === "第三条")?.[RUNTIME_CONTEXT], "最新 user 带新环境")
   assert.equal(sent.length, 1)
   assert.equal(sent[0], "最终回复")
   assert.deepEqual(
@@ -770,7 +810,7 @@ test("dialogue: 注入唤醒不转发过程，普通对话转发", async () => {
   assert.equal(calls.sent[0].msg, "你好")
 })
 
-test("dialogue: 跨群消息在工具执行中合并进本轮，不打断工具", async () => {
+test("dialogue: 跨群消息排队，不继承另一群的工具结果或回复目标", async () => {
   let releaseTool
   const toolGate = new Promise(resolve => (releaseTool = resolve))
   let toolStarted
@@ -810,29 +850,26 @@ test("dialogue: 跨群消息在工具执行中合并进本轮，不打断工具"
 
   const first = dialogue.run({ event: mkEvent("gA", "第一条"), userMsg: "第一条", isAmbient: false, reply: async msg => sentA.push(msg) })
   await toolStartedP
-  const appended = await dialogue.run({ event: mkEvent("gB", "第二条"), userMsg: "第二条", isAmbient: false, reply: async msg => sentB.push(msg) })
-  assert.equal(appended, false, "跨群消息追加，不启动新请求")
+  const next = dialogue.run({ event: mkEvent("gB", "第二条"), userMsg: "第二条", isAmbient: false, reply: async msg => sentB.push(msg) })
+  assert.equal(calls, 1)
   releaseTool()
-  await first
-
-  assert.equal(calls, 2, "原请求继续执行，没有打断重发")
-  assert.deepEqual(sentB, ["最终回复"], "回复发往追加消息所在会话")
-  assert.deepEqual(sentA, [], "原会话不再回复")
+  await Promise.all([first, next])
+  assert.equal(calls, 3)
+  assert.deepEqual(sentA, ["最终回复"])
+  assert.deepEqual(sentB, ["最终回复"])
   assert.deepEqual(
     persisted.map(m => m.role),
-    ["user", "assistant", "tool", "user", "assistant"],
+    ["user", "assistant"],
   )
-  assert.deepEqual(
-    persisted.filter(m => m.role === "user").map(m => m.content),
-    ["第一条", "第二条"],
+  assert.equal(
+    seen[1].some(m => m.content === "第二条"),
+    false,
   )
-  const firstMsg = seen[1].find(m => m.content === "第一条")
-  const appendedMsg = seen[1].find(m => m.content === "第二条")
-  assert.ok(appendedMsg, "第二次模型请求包含跨群追加消息")
-  assert.equal(firstMsg[CURRENT_TURN], undefined, "已暂存的 user 恢复时间/会话前缀")
-  assert.equal(firstMsg.group_name, "gA")
-  assert.equal(appendedMsg[CURRENT_TURN], true, "最新 user 携带环境上下文")
-  assert.match(appendedMsg.runtime_context, /gB/, "环境上下文来自追加消息的 event")
+  assert.equal(
+    seen[2].some(m => m.content === "第一条" || m.role === "tool"),
+    false,
+  )
+  assert.match(seen[2].find(m => m.content === "第二条")[RUNTIME_CONTEXT], /gB/)
 })
 
 test("dialogue: 追加消息与工具返回同时发生时消息不丢失", async () => {
@@ -874,7 +911,7 @@ test("dialogue: 追加消息与工具返回同时发生时消息不丢失", asyn
   const first = dialogue.run({ event: mkEvent("gA", "第一条"), userMsg: "第一条", isAmbient: false, reply: async () => {} })
   await toolStartedP
   // 不 await 追加调用，紧接着放行工具，制造 drain 与追加入队的竞态
-  const appended = dialogue.run({ event: mkEvent("gB", "第二条"), userMsg: "第二条", isAmbient: false, reply: async () => {} })
+  const appended = dialogue.run({ event: mkEvent("gA", "第二条"), userMsg: "第二条", isAmbient: false, reply: async () => {} })
   releaseTool()
   await Promise.all([first, appended])
 
@@ -934,7 +971,7 @@ test("dialogue: 旁听触发不打断进行中的对话，也不继承其上下�
   assert.deepEqual(sent, ["主对话回复"], "主对话未被打断")
 })
 
-test("dialogue: 工具执行中同群与跨群消息都合并进本轮", async () => {
+test("dialogue: 工具执行中同群多次插话均合并进本轮", async () => {
   let releaseTool
   const toolGate = new Promise(resolve => (releaseTool = resolve))
   let toolStarted
@@ -975,8 +1012,8 @@ test("dialogue: 工具执行中同群与跨群消息都合并进本轮", async (
   await toolStartedP
   const same = await dialogue.run({ event: mkEvent("gA", "第二条"), userMsg: "第二条", isAmbient: false, reply })
   assert.equal(same, false, "同群消息追加")
-  const cross = await dialogue.run({ event: mkEvent("gB", "第三条"), userMsg: "第三条", isAmbient: false, reply })
-  assert.equal(cross, false, "跨群消息也追加")
+  const third = await dialogue.run({ event: mkEvent("gA", "第三条"), userMsg: "第三条", isAmbient: false, reply })
+  assert.equal(third, false, "同群第三条也追加")
   releaseTool()
   await first
 
@@ -1033,7 +1070,7 @@ test("dialogue: 打断合并时丢弃旧请求的轮次状态栏", async () => {
 
   const first = dialogue.run({ event: mkEvent("gA", "第一条"), userMsg: "第一条", isAmbient: false, reply })
   await secondStartedP
-  const second = dialogue.run({ event: mkEvent("gB", "第二条"), userMsg: "第二条", isAmbient: false, reply })
+  const second = dialogue.run({ event: mkEvent("gA", "第二条"), userMsg: "第二条", isAmbient: false, reply })
   await Promise.all([first, second])
 
   const carriedTool = seen[2].find(m => m.role === "tool")

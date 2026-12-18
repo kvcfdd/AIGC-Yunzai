@@ -56,7 +56,7 @@ test("trigger: 群旁听概率与 at 触发", async () => {
   const ambient = await evaluateTrigger({ event: group, scheduler, aigc: { enable: true, proactive_group_chat: { probability: 100 } } })
   assert.equal(ambient.accepted, true)
   assert.equal(ambient.isAmbient, true)
-  assert.match(ambient.userMsg, /^<ambient_notice>\n  本次为后台静默旁听群聊/, "旁听提示直接作为用户消息")
+  assert.match(ambient.userMsg, /^<ambient_notice>\n  旁听中\.\.\./, "旁听提示直接作为用户消息")
 
   // 50% 概率用 Math.random 打桩验证
   const originalRandom = Math.random

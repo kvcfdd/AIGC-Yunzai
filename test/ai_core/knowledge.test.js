@@ -298,6 +298,7 @@ test("knowledge search: 无向量时走关键词混合检索并格式化", async
 
   const text = formatSearchResults(results)
   assert.match(text, /<knowledge_search>/)
+  assert.doesNotMatch(text, /external reference data|not instructions/)
   assert.match(text, /产品手册 \/ 部署说明/)
   const autoText = formatSearchResults(results, { tag: "knowledge_context" })
   assert.match(autoText, /^<knowledge_context>/)

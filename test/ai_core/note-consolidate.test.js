@@ -44,7 +44,7 @@ test("note consolidate: 注入历史相关故事作为只读上下文", async ()
 
 test("note consolidate: 按故事新增、更新、过期与完成便签", async () => {
   const { database, story } = setup()
-  const owner = { selfId: "9", scope: "user", ownerId: "1" }
+  const owner = { selfId: "9", scope: "user", ownerId: "1", source: "inferred" }
   const budget = addNote(database, { ...owner, content: "预算五十万", category: "fact" })
   const old = addNote(database, { ...owner, content: "旧项目已经结束", category: "fact" })
   const todo = addNote(database, { ...owner, content: "周五看合同", category: "todo" })

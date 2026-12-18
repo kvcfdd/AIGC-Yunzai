@@ -5,12 +5,12 @@ import { CURRENT_TURN } from "../../lib/ai_core/llm/message-builders.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
-test("provider-utils: 当前轮 user 不加时间前缀，历史轮加", () => {
+test("provider-utils: 当前发言不带时间前缀，历史回放使用分钟级前缀", () => {
   const time = new Date(2024, 0, 2, 3, 4, 5).getTime()
   const history = textWithContext({ role: "user", content: "history", time, chat_type: "群聊", group_name: "测试群" })
   const current = textWithContext({ role: "user", content: "current", time, chat_type: "群聊", group_name: "测试群", [CURRENT_TURN]: true })
 
-  assert.equal(history, "[2024-01-02 03:04:05 群聊 测试群] history")
+  assert.equal(history, "[2024-01-02 03:04 群聊 测试群] history")
   assert.equal(current, "current")
 })
 
@@ -31,5 +31,5 @@ test("provider-utils: 预处理的摘要消息不再二次转义系统标签", (
   const time = new Date(2024, 0, 2, 3, 4, 5).getTime()
   const content = "<context_summary>\n摘要\n</context_summary>\n\n用户正文"
   assert.equal(textWithContext({ role: "user", content, pre_sanitized: true }), content)
-  assert.match(textWithContext({ role: "user", content, time, chat_type: "私聊", pre_sanitized: true }), /^\[2024-01-02 03:04:05 私聊\] <context_summary>/)
+  assert.match(textWithContext({ role: "user", content, time, chat_type: "私聊", pre_sanitized: true }), /^\[2024-01-02 03:04 私聊\] <context_summary>/)
 })

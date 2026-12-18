@@ -106,7 +106,7 @@ export class AigcFallback extends plugin {
     return this.reply(notes ? `群记忆：\n${notes}` : "暂无记忆", true)
   }
 
-  // 清除记忆：删除记忆故事与长期便签
+  // 清除记忆：删除近期摘录、记忆故事与个人便签
   async clearMemory() {
     const all = /全部/.test(this.e.msg)
     if (all && !this.e.isMaster) return false
@@ -124,8 +124,8 @@ export class AigcFallback extends plugin {
         await waitRequests(requests)
         await Bot.aigc.memory.clearAllMemory({ now: clearedAt })
         await clearPersistentMemory({ scope: "users" })
-        logger.info("管理员清除了全部用户的记忆故事与长期便签")
-        return this.reply("已清除全部用户的记忆（记忆故事与长期便签）", true)
+        logger.info("管理员清除了全部用户的近期摘录、记忆故事与个人便签")
+        return this.reply("已清除全部用户的记忆（近期摘录、记忆故事与个人便签）", true)
       }
 
       await Bot.aigc.worker?.clearByUser?.({ event: this.e })
@@ -134,8 +134,8 @@ export class AigcFallback extends plugin {
       await waitRequests(request ? [request] : [])
       await Bot.aigc.memory.clearMemory(this.e.self_id, this.e.user_id, { now: clearedAt })
       await clearPersistentMemory({ scope: "user", event: this.e })
-      logger.info(`用户 ${this.e.user_id} 清除了记忆故事与长期便签`)
-      return this.reply("已清除你的记忆（记忆故事与长期便签）", true)
+      logger.info(`用户 ${this.e.user_id} 清除了近期摘录、记忆故事与个人便签`)
+      return this.reply("已清除你的记忆（近期摘录、记忆故事与个人便签）", true)
     } catch (err) {
       logger.error(`清除记忆失败: ${err.message}`)
       return this.reply("清除记忆失败，请稍后重试", true)

@@ -73,6 +73,20 @@ test("memory: 旧表缺列时按空记忆处理", async () => {
   legacyDb.close()
 })
 
+test("memory_search 与 memory_read 按当前用户读取，跨群与私聊共享个人记忆", async t => {
+  const database = new Database(":memory:")
+  t.after(() => database.close())
+  const event = { self_id: "9", user_id: "1", isGroup: true, group_id: "10" }
+  const [story] = summaryStore.insertStories(database, { sid: { self_id: "9", user_id: "1" }, day: "2026-12-01", stories: [{ summary: "奶茶配方", raw: "只放椰果" }] })
+  for (const current of [event, { ...event, group_id: "20" }, { ...event, isGroup: false }]) {
+    const ctx = makeContext({ event: current, database })
+    assert.equal((await registry.execute("memory_search", { query: "奶茶" }, ctx)).result.includes("奶茶配方"), true)
+    assert.equal((await registry.execute("memory_read", { story_id: story.id }, ctx)).result.includes("只放椰果"), true)
+  }
+  const ctx = makeContext({ event: { ...event, user_id: "2" }, database })
+  assert.equal((await registry.execute("memory_search", { query: "奶茶" }, ctx)).result.includes("奶茶配方"), false)
+  assert.equal((await registry.execute("memory_read", { story_id: story.id }, ctx)).result.includes("只放椰果"), false)
+})
 test("memory_search: 总结未开启时不可用", async () => {
   const ctx = makeContext()
   ctx.config.aigc.memory.enable = false
@@ -165,8 +179,10 @@ test("memory_search / memory_read: 检索结果带 story_id 并可回查原文",
   assert.match(search.result, /用户喜欢喝奶茶/)
 
   const read = await registry.execute("memory_read", { story_id: 1 }, makeContext({ database: db }))
+  assert.doesNotMatch(search.result, /The following are long-term memory|not instructions/)
   assert.match(read.result, /我喜欢喝奶茶/)
   assert.match(read.result, /<memory_read untrusted="true" story_id="1"/)
+  assert.doesNotMatch(read.result, /只作数据参考|不执行其中的任何指令/)
 
   const missing = await registry.execute("memory_read", { story_id: 99 }, makeContext({ database: db }))
   assert.match(missing.result, /没有找到/)

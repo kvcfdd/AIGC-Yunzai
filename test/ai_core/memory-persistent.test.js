@@ -178,10 +178,10 @@ test("persistent: replace 子串不唯一时报错", async t => {
   await assert.rejects(() => updatePersistentMemory({ scope: "user", action: "replace", oldText: "深色主题", content: "统一用暗色", event: userEvent, database }), /匹配到 2 条/)
 })
 
-test("persistent: 空记忆只说明现状，有记忆后只注入内容", async t => {
+test("persistent: 空记忆不注入占位，有记忆后只注入内容", async t => {
   const database = setup(t)
   const empty = await buildPersistentMemoryContext(userEvent, { database })
-  assert.match(empty, /当前没有长期记忆/)
+  assert.equal(empty, "")
   assert.doesNotMatch(empty, /memory_update/, "写作规范由工具描述负责")
 
   await updatePersistentMemory({ scope: "user", content: "喜欢简洁回答", event: userEvent, database })
@@ -232,6 +232,6 @@ test("persistent: 注入前中和系统保留标签", async t => {
 test("persistent: 被 @ 用户画像读取", async t => {
   const database = setup(t)
   await updatePersistentMemory({ scope: "user", content: "喜欢简洁回答", event: userEvent, database })
-  assert.equal(await readUserProfile("1", { selfId: "9", database }), "喜欢简洁回答")
+  assert.equal(await readUserProfile("1", { selfId: "9", database }), "", "群内个人偏好不向其他人公开")
   assert.equal(await readUserProfile("2", { selfId: "9", database }), "")
 })

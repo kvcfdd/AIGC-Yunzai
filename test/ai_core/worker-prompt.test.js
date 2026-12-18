@@ -43,13 +43,11 @@ test("worker prompt: 实时状态包含当前会话后台任务并转义目标",
   assert.doesNotMatch(runtime, /<script>/)
 })
 
-test("worker prompt: 前台提示词只保留协作提示，不列工具目录", async () => {
+test("worker prompt: 前台提示词不注入子代理和后台协作提示，不列工具目录", async () => {
   const config = makeConfig()
   config.aigc.subagents = [{ name: "scout", prompt: "检索资料" }]
   const prompt = await makeBuilder({ config }).buildSystemPrompt()
-  assert.match(prompt, /<worker_policy>/)
-  assert.match(prompt, /subagent/)
-  assert.match(prompt, /worker_task/)
+  assert.doesNotMatch(prompt, /<worker_policy>|subagent|worker_task/)
   assert.doesNotMatch(prompt, /<available_tools>/)
   assert.doesNotMatch(prompt, /tool_view|tool_exec/)
 })
@@ -141,7 +139,8 @@ test("worker prompt: 前台技能由 front_skills 选择，未配置时不挂载
   keptConfig.aigc.front_skills = ["plugin-skill"]
   const kept = makeBuilder({ config: keptConfig, skills: { list: skillList } })
   const keptPrompt = await kept.buildSystemPrompt()
-  assert.match(keptPrompt, /<skill_protocol>/)
+  assert.doesNotMatch(keptPrompt, /<skill_protocol>/)
+  assert.match(keptPrompt, /<skills>/)
   assert.match(keptPrompt, /<skill name="plugin-skill">插件技能<\/skill>/)
   assert.doesNotMatch(keptPrompt, /<skill name="builtin-skill"/)
 })
@@ -160,7 +159,8 @@ test("worker prompt: 后台技能由 worker.skills 选择，未配置时不挂�
   const config = { aigc: { worker: { tools: ["skill"], skills: ["builtin-skill", "user-skill"] } } }
   assert.equal(workerToolPolicy(config).allows("skill"), true)
   const prompt = await buildWorkerPrompt({ skills, mounted: withSkill, skillNames: ["builtin-skill", "user-skill"] })
-  assert.match(prompt, /<skill_protocol>/)
+  assert.doesNotMatch(prompt, /<skill_protocol>/)
+  assert.match(prompt, /<skills>/)
   assert.match(prompt, /<skill name="builtin-skill">内置技能<\/skill>/)
   assert.match(prompt, /<skill name="user-skill">用户技能<\/skill>/)
   assert.doesNotMatch(prompt, /<skill name="plugin-skill"/)

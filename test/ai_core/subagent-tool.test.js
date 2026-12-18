@@ -1,3 +1,4 @@
+import { RUNTIME_CONTEXT } from "../../lib/ai_core/llm/message-builders.js"
 import test from "node:test"
 import assert from "node:assert/strict"
 import tools from "../../lib/ai_core/tools/tool-registry.js"
@@ -43,7 +44,7 @@ test("subagent: 同步执行并返回结果", async () => {
   assert.match(call.messages[0].content, /你负责检索资料/)
   assert.equal(call.messages.at(-1).role, "user")
   assert.equal(call.messages.at(-1).content, "查一下 X")
-  assert.match(call.messages.at(-1).runtime_context, /<current_time>/)
+  assert.match(call.messages.at(-1)[RUNTIME_CONTEXT], /<current_time>/)
   assert.deepEqual(
     call.opts.tools.map(item => item.function.name),
     ["read"],
@@ -109,9 +110,9 @@ test("subagent: 连续压缩合并旧摘要，轮次提示只保留当前进度"
   assert.match(summaries[1], /进展1/)
   assert.equal(requests[2].length, 3)
   assert.match(requests[2].at(-1).content, /进展2/)
-  assert.match(requests[1].at(-1).runtime_context, /1\/15/)
-  assert.match(requests[2].at(-1).runtime_context, /2\/15/)
-  assert.doesNotMatch(requests[2].at(-1).runtime_context, /1\/15/)
+  assert.match(requests[1].at(-1)[RUNTIME_CONTEXT], /1\/15/)
+  assert.match(requests[2].at(-1)[RUNTIME_CONTEXT], /2\/15/)
+  assert.doesNotMatch(requests[2].at(-1)[RUNTIME_CONTEXT], /1\/15/)
 })
 
 test("subagent: 使用自己的模型配置，留空回退全局", async () => {
@@ -195,8 +196,8 @@ test("subagent: 工作区与会话提示跟随实际挂载的工具", async () =
   const messages = callsLocal[0]
   assert.match(messages[0].content, /<subagent_role>/)
   assert.doesNotMatch(messages[0].content, /工具已经直接作用于当前会话/)
-  assert.match(messages.at(-1).runtime_context, /<workspace_context>/)
-  assert.doesNotMatch(messages.at(-1).runtime_context, /temp\/ 目录/)
+  assert.match(messages.at(-1)[RUNTIME_CONTEXT], /<workspace_context>/)
+  assert.doesNotMatch(messages.at(-1)[RUNTIME_CONTEXT], /temp\/ 目录/)
 })
 
 test("subagent: 挂载会话工具时才提示不要重复发送", async () => {
@@ -346,7 +347,8 @@ test("subagent: 按子代理技能配置挂载 skill 并注入技能目录", asy
   const res = await tools.tools.get("subagent").execute({ name: "skilled", task: "按步骤做" }, ctx)
 
   assert.equal(res, "完成")
-  assert.match(captured.messages[0].content, /<skill_protocol>/)
+  assert.doesNotMatch(captured.messages[0].content, /<skill_protocol>/)
+  assert.match(captured.messages[0].content, /<skills>/)
   assert.match(captured.messages[0].content, /<skill name="demo">示例技能<\/skill>/)
   assert.doesNotMatch(captured.messages[0].content, /other/)
   assert.deepEqual(

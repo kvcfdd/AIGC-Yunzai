@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { buildChatParams, convertMessages, parseChatCompletion } from "../../lib/ai_core/llm/openai/adapter.js"
 import { markAnimatedFrames } from "../../lib/ai_core/media/animated.js"
-import { STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
 
 globalThis.logger = { info() {}, mark() {}, warn() {}, error() {}, debug() {} }
 
@@ -33,9 +33,9 @@ test("openai: 消息转换（文本/图片/工具媒体）", () => {
   )
 })
 
-test("openai: runtime_context 作为 user 最后一段文本", () => {
-  const out = convertMessages([{ role: "user", content: "hi", runtime_context: "<Real_time_status>x</Real_time_status>" }])
-  assert.deepEqual(out[0].content.at(-1), { type: "text", text: "<Real_time_status>x</Real_time_status>" })
+test("openai: 动态环境位于用户正文前", () => {
+  const out = convertMessages([{ role: "user", content: "hi", [RUNTIME_CONTEXT]: "<Real_time_status>x</Real_time_status>" }])
+  assert.deepEqual(out[0].content[0], { type: "text", text: "<Real_time_status>x</Real_time_status>" })
 })
 
 test("openai: 连续 user 消息合并", () => {

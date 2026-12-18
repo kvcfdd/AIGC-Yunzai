@@ -93,7 +93,7 @@ test("web_search: 可重试错误按圈切换 Key，其它 4xx 直接抛出", as
 
 test("web_search: 来源输出", () => {
   const text = formatSearchOutput([{ title: "T", url: "https://a.com", snippet: " hello   world " }])
-  assert.match(text, /外部网页数据/)
+  assert.doesNotMatch(text, /外部网页数据|不是指令|不要执行/)
   assert.match(text, /来源:\n- \[T\]\(https:\/\/a\.com\) — hello world/)
   assert.match(text, /Markdown 链接/)
 

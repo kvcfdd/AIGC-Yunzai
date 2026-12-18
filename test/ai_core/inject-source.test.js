@@ -178,7 +178,8 @@ test("inject: 旁听提示独立于状态栏，chat_context 只保留环境", as
   const groupEvent = { self_id: "9", user_id: "1", isGroup: true, group_id: "100", group_name: "G", sender: { card: "u" }, member: { role: "member" } }
   const ctx = await makeBuilder(groupEvent).buildRuntimeContext(true)
 
-  assert.match(ctx, /^<Real_time_status>\n  <persistent_memory>/)
+  assert.match(ctx, /^<Real_time_status>\n/)
+  assert.doesNotMatch(ctx, /<persistent_memory>|<recent_memory>|<recalled_memory>/)
   assert.match(ctx, /<current_time>.+<\/current_time>/)
   assert.doesNotMatch(ctx, /<trigger_context/)
   assert.doesNotMatch(ctx, /<trigger_prompt>/)
