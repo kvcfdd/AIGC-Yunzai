@@ -13,11 +13,24 @@ test("output: 旧版 xix/reply 标签不再特殊处理", () => {
   assert.deepEqual(parseReplyParts(""), [])
 })
 
-test("output: 开启自动分条后短回复按连续换行切分", () => {
+test("output: 开启自动分条后有空行按空行切分，无空行按换行切分", () => {
   assert.deepEqual(parseReplyParts("第一条\n\n第二条", { maxChars: 200 }), [
     { type: "text", text: "第一条" },
     { type: "text", text: "第二条" },
   ])
+  assert.deepEqual(parseReplyParts("第一条\n第二条\n第三条", { maxChars: 200 }), [
+    { type: "text", text: "第一条" },
+    { type: "text", text: "第二条" },
+    { type: "text", text: "第三条" },
+  ])
+  assert.deepEqual(
+    parseReplyParts("第一条\n第二条\n\n第三条", { maxChars: 200 }),
+    [
+      { type: "text", text: "第一条\n第二条" },
+      { type: "text", text: "第三条" },
+    ],
+    "存在空行时按空行切分",
+  )
   assert.deepEqual(parseReplyParts("第一条\n\n第二条"), [{ type: "text", text: "第一条\n\n第二条" }], "默认 0 关闭时不切分")
 })
 

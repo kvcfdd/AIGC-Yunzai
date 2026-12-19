@@ -47,6 +47,13 @@ test("formatMsgHistory: 按天分组并压缩行内元数据", async () => {
   assert.equal(out, ["2026-12-12", "[14:58] #1 【[小明]】(QQ:2|bot_owner)：早", "[15:02] #2 【小红】(QQ:3)：收到", "[15:05] #4 【云崽】(QQ:1|self)：我在", "2026-12-11", "[23:50] #3 【小明】(QQ:2|bot_owner)：昨天"].join("\n"))
 })
 
+test("formatMsgHistory: 主人身份标识读取配置", async () => {
+  const out = await formatMsgHistory([{ time: 0, message_id: 1, sender: { nickname: "小明", user_id: "2" }, message: [{ type: "text", text: "早" }] }], () => "name", "1", { 1: ["2"] }, null, { ownerLabel: "master" })
+
+  assert.match(out, /\(QQ:2\|master\)：早/)
+  assert.doesNotMatch(out, /bot_owner/)
+})
+
 test("formatMsgHistory: 昵称与正文中的系统标签被转义", async () => {
   const out = await formatMsgHistory(
     [

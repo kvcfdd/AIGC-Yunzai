@@ -81,6 +81,9 @@ test("worker prompt: 系统提示词只含稳定的执行规则", async () => {
   assert.doesNotMatch(prompt, /t1|排查配置报错/, "任务信息不进入系统提示词")
   assert.doesNotMatch(prompt, /文件放置/, "没有写入工具时不提示临时目录")
   assert.match(prompt, /`<context_summary>`、`<tool_call_summary>`/)
+  assert.match(prompt, /`<status_bar>` 是宿主附加的轮次状态与上限提示/)
+  assert.match(prompt, /“任务目标：”“用户补充：”前缀的用户消息/)
+  assert.match(prompt, /status 填 done[\s\S]*status 填 failed/)
 
   const writable = await buildWorkerPrompt({ skills: { list: async () => [] }, mounted: { names: new Set(), capabilities: new Set(["workspace_write"]) } })
   assert.match(writable, /文件放置[\s\S]*temp\//)

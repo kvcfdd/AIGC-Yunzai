@@ -95,6 +95,15 @@ test("ToolRegistry: master-only 工具对所有人可见，仅 master 可执行"
   assert.deepEqual(await r.execute("pwsh", {}, { event: { isMaster: true } }), { name: "pwsh", result: "ok" })
 })
 
+test("ToolRegistry: master-only 权限错误使用主人标识配置", async () => {
+  const r = new ToolRegistry()
+  r.register({ name: "pwsh", execute: async () => "ok" })
+
+  const error = (await r.execute("pwsh", {}, { event: { isMaster: false }, config: { aigc: { owner_label: "master" } } })).error
+  assert.match(error, /仅身份标识为 master 的账号可执行该工具/)
+  assert.doesNotMatch(error, /bot_owner/)
+})
+
 test("ToolRegistry: 后台不加载也不执行需要会话环境的工具", async () => {
   const r = new ToolRegistry()
   r.register({ name: "session_tool", requiresSession: true, execute: async () => "session" })

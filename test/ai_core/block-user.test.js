@@ -3,10 +3,10 @@ import assert from "node:assert/strict"
 import registry from "../../lib/ai_core/tools/tool-registry.js"
 import "../../lib/ai_core/tools/builtin/BlockUserTool.js"
 
-function makeCtx({ userId = "111", isMaster = false, blacklist = [] } = {}) {
+function makeCtx({ userId = "111", isMaster = false, blacklist = [], ownerLabel = null } = {}) {
   const writes = []
   const config = {
-    aigc: { qq_blacklist: [...blacklist] },
+    aigc: { qq_blacklist: [...blacklist], ...(ownerLabel ? { owner_label: ownerLabel } : {}) },
     setConfig(name, key, value) {
       writes.push({ name, key, value })
       this.aigc[key] = [...value]
@@ -35,6 +35,13 @@ test("block_user: 普通用户只能控制自己", async () => {
 
   const self = await registry.execute("block_user", { action: "block" }, ctx)
   assert.match(self.result, /已屏蔽用户 111/)
+})
+
+test("block_user: 权限提示使用主人标识配置", async () => {
+  const { ctx } = makeCtx({ userId: "111", isMaster: false, ownerLabel: "master" })
+  const denied = await registry.execute("block_user", { action: "block", user_id: "222" }, ctx)
+  assert.match(denied.error, /仅身份标识为 master 的账号可以屏蔽其他账号/)
+  assert.doesNotMatch(denied.error, /bot_owner/)
 })
 
 test("block_user: 重复操作、非法动作与渐进式注册", async () => {

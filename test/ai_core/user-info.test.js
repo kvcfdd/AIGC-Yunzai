@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import registry from "../../lib/ai_core/tools/tool-registry.js"
 import "../../lib/ai_core/tools/builtin/UserInfoTool.js"
 
-function makeCtx({ userId = "111", isGroup = false, groupId = null, friendInfo = null, memberInfo = null, master = { 9: ["111"] } } = {}) {
+function makeCtx({ userId = "111", isGroup = false, groupId = null, friendInfo = null, memberInfo = null, master = { 9: ["111"] }, ownerLabel = null } = {}) {
   const member = memberInfo
     ? { getInfo: async () => memberInfo }
     : {
@@ -13,7 +13,7 @@ function makeCtx({ userId = "111", isGroup = false, groupId = null, friendInfo =
       }
   return {
     event: { self_id: "9", user_id: userId, isGroup, group_id: groupId, group: isGroup ? { pickMember: () => member } : undefined },
-    config: { master },
+    config: { master, ...(ownerLabel ? { aigc: { owner_label: ownerLabel } } : {}) },
     bot: { pickFriend: () => ({ getInfo: async () => friendInfo }) },
   }
 }
@@ -83,6 +83,20 @@ test("user_info: 查用户时 qq 必填", async () => {
 test("user_info: type 校验与未配置 bot_owner", async () => {
   assert.match((await registry.execute("user_info", { type: "bot" }, makeCtx())).error, /type/)
   assert.match((await registry.execute("user_info", { type: "bot_owner" }, makeCtx({ master: {} }))).error, /未配置 bot_owner/)
+})
+
+test("user_info: 身份标识读取配置并保留旧枚举兼容", async () => {
+  const config = { aigc: { owner_label: "master" } }
+  const def = registry.getDefinitions(["user_info"], { config }).find(item => item.function.name === "user_info")
+  assert.match(def.function.description, /master/)
+  assert.doesNotMatch(def.function.description, /bot_owner|主人/)
+  assert.deepEqual(def.function.parameters.properties.type.enum, ["master", "user"])
+
+  const ctx = makeCtx({ ownerLabel: "master", friendInfo: { nickname: "Alice" } })
+  assert.match((await registry.execute("user_info", { type: "master" }, ctx)).result, /<identity>master<\/identity>/)
+  assert.match((await registry.execute("user_info", { type: "bot_owner" }, ctx)).result, /<identity>master<\/identity>/)
+  assert.match((await registry.execute("user_info", { type: "nope" }, ctx)).error, /master/)
+  assert.match((await registry.execute("user_info", { type: "master" }, makeCtx({ ownerLabel: "master", master: {} }))).error, /未配置 master/)
 })
 
 test("user_info: 查不到用户时报错", async () => {

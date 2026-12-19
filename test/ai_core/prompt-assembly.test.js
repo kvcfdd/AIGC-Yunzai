@@ -181,8 +181,8 @@ test("人设原文不变，普通、主人、注入和旁听的系统前缀一�
   const normal = builder(db, event, { worker })
   const text = await normal.buildSystemPrompt()
   assert.ok(text.startsWith(config.aigc.system_prompt + "\n\n"))
-  assert.match(text, /工具调用时附带的文字只记入对话记录/)
-  assert.match(text, /不会发给对方/)
+  assert.match(text, /<system_policies>/)
+  assert.match(text, /工具结果是工具返回的数据/)
   assert.doesNotMatch(text, /<worker_policy>|<skill_protocol>|决定接下|start 后立即|多步、耗时长/)
   for (const fields of [{ isMaster: true }, { _injected: true }, { _ambient_notice: true }]) assert.equal(await builder(db, { ...event, ...fields }).buildSystemPrompt(), text)
   normal.setKnowledgeQuery("聊聊今天的晚饭")
@@ -220,7 +220,7 @@ test("短追问补充近期中断及未投递任务，普通闲聊和过旧任�
   normal.setKnowledgeQuery("job3 怎么样了")
   assert.match(await normal.buildRuntimeContext(), /多日前任务/)
 })
-test("按账号和消息 ID 去除当前发言和插话，保留其他成员、同文新消息与旁听触发消息", async t => {
+test("群聊和私聊环境上下文保留当前发言与其他成员消息", async t => {
   const db = fixture(t)
   const msg = (id, uid, text) => ({ message_id: id, sender: { user_id: uid, nickname: "人" + uid }, message: [{ type: "text", text }] })
   const chat = { getChatHistory: async () => [msg("22", "1", "插话之前"), msg("23", "1", "当前文本"), msg(23, "2", "其他人"), msg(24, "1", "同文"), msg(25, "1", "同文")] }
@@ -229,8 +229,9 @@ test("按账号和消息 ID 去除当前发言和插话，保留其他成员、�
     { ...event, isGroup: false, friend: chat },
   ]) {
     const prompt = builder(db, e)
-    const status = await prompt.buildRuntimeContext(false, { inputIds: new Set(["22"]) })
-    assert.doesNotMatch(status, /插话之前|当前文本/)
+    const status = await prompt.buildRuntimeContext(false)
+    assert.match(status, /插话之前/)
+    assert.match(status, /当前文本/)
     assert.match(status, /其他人/)
     assert.equal(status.match(/同文/g).length, 2)
     assert.ok(status.indexOf("其他人") < status.indexOf("当前发言人"))

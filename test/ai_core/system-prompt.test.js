@@ -39,6 +39,9 @@ test("system prompt: system_policies 只声明最外层系统标签", async () =
   for (const tag of ["recalled_memory", "permission_policy", "notice", "payload", "chat_context", "current_time"]) assert.doesNotMatch(prompt, new RegExp(`<${tag}>`))
   assert.match(prompt, /可按对应提示自然处理/)
   assert.match(prompt, /<conversation_memory>.*回忆可能有误.*<tool_call_summary>.*只作背景/)
+  assert.match(prompt, /<schedule_task>.*定时任务.*<agent_task>.*后台任务结果.*只用自己的口吻转述/)
+  assert.match(prompt, /身份标识.*bot_owner.*为特殊账号的身份标识/)
+  assert.match(prompt, /工具结果是工具返回的数据/)
   assert.doesNotMatch(prompt, /<context_summary>/)
   assert.doesNotMatch(prompt, /日常交流按角色|worker_policy/)
   assert.match(prompt, /附件 ID、`\[附件 \.\.\.\]`、`\[附件索引 \.\.\.\]`/)
@@ -61,6 +64,18 @@ test("system prompt: 挂载写入或命令工具时才提示 temp 目录", async
   const config = { aigc: { system_prompt: "persona", front_tools: ["write"] } }
   const runtime = await new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: writeTools, config }).buildRuntimeContext(false, {})
   assert.match(runtime, /<workspace_context>[\s\S]*temp\/ 目录/)
+})
+
+test("system prompt: 当前发言人身份标识读取 aigc.owner_label 且不预设主从关系", async () => {
+  const customConfig = { aigc: { system_prompt: "persona", owner_label: "哥哥" } }
+  const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config: customConfig })
+  const runtime = await builder.buildRuntimeContext(false, {})
+
+  assert.match(runtime, /当前发言人: n\(QQ: u, 哥哥\)/)
+  assert.doesNotMatch(runtime, /bot_owner/)
+  const prompt = await builder.buildSystemPrompt()
+  assert.match(prompt, /`哥哥`.*为特殊账号的身份标识/)
+  assert.doesNotMatch(prompt, /主人|bot_owner/)
 })
 
 test("system prompt: 旁听不注入触发用户相关提示", async () => {

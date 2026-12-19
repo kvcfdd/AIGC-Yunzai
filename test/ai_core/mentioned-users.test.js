@@ -37,12 +37,12 @@ function makeEvent({ members = {}, at = ["222"] } = {}) {
   }
 }
 
-function makeBuilder(event, master = { 9: ["222"] }, database = null) {
+function makeBuilder(event, master = { 9: ["222"] }, database = null, aigc = {}) {
   return new SystemPromptBuilder({
     event,
     skills: { list: async () => [] },
     tools: { catalog: () => [] },
-    config: { aigc: { system_prompt: "persona" }, master },
+    config: { aigc: { system_prompt: "persona", ...aigc }, master },
     database,
   })
 }
@@ -62,6 +62,15 @@ test("mentioned users: 当前发言人后注入被 @ 用户信息与画像", asy
   assert.doesNotMatch(runtime, /<mentioned_users>/)
   assert.doesNotMatch(runtime, /qq="9"/)
   assert.doesNotMatch(runtime, /qq="111"/)
+})
+
+test("mentioned users: 主人标识读取 aigc.owner_label", async t => {
+  const database = setup(t)
+  const event = makeEvent({ members: { 222: { card: "小明", role: "member" } } })
+  const runtime = await makeBuilder(event, { 9: ["222"] }, database, { owner_label: "master" }).buildRuntimeContext(false, {})
+
+  assert.match(runtime, /<mentioned name="小明" qq="222" role="group_member,master"\/>/)
+  assert.doesNotMatch(runtime, /bot_owner/)
 })
 
 test("mentioned users: 无画像时只展示用户信息", async t => {

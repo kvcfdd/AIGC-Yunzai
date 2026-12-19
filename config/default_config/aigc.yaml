@@ -1,6 +1,9 @@
 # AIGC 开关
 enable: false
 
+# AI 可见的身份标识，可自定义为称呼或关系标签，用于提示词、历史消息与工具提示
+owner_label: bot_owner
+
 # 私聊开关
 private_chat_enable: false
 
@@ -31,7 +34,7 @@ front_context_window_k: 100
 # 群聊记录携带条数，0 则不携带
 group_history_count: 30
 
-# 自动分条字符数上限：回复低于该长度时按连续换行分条，0 表示关闭
+# 自动分条字符数上限：回复低于该长度时自动分条，有空行按空行分条，否则按换行分条，0 表示关闭
 auto_split_max_chars: 0
 
 # 是否将本轮过程以合并转发方式单独发送
@@ -217,7 +220,7 @@ subagents: []
 worker:
   # 开启后前台自动挂载 worker_task 工具，并按 worker.tools 选择后台工具
   enable: false
-  # 是否允许非 bot_owner 使用
+  # 是否允许非主人使用
   allow_others: false
   # 后台任务使用的模型配置；留空跟随 aigc.model_config
   model_config:

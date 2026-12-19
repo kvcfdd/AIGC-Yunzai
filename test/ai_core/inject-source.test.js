@@ -144,7 +144,7 @@ test("inject: 私聊 runtime context 不再重复触发来源", async () => {
   assert.match(schedule, /<current_time>.+<\/current_time>/)
   assert.match(schedule, /<chat_context>/)
   assert.match(schedule, /你的信息: QQ: 9/)
-  assert.match(schedule, /当前发言人: u\(QQ: 1\)/)
+  assert.match(schedule, /当前会话用户: u\(QQ: 1\)/)
   assert.doesNotMatch(schedule, /<trigger_context/)
   assert.doesNotMatch(schedule, /定时任务/)
   assert.doesNotMatch(schedule, /后台 Agent/)
