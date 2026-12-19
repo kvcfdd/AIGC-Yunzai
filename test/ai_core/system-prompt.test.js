@@ -98,6 +98,41 @@ test("system prompt: 旁听不注入触发用户相关提示", async () => {
   assert.match(runtime, /<permission_policy note="部分操作当前不可用">[\s\S]*语音回复 `<voice>`/)
 })
 
+test("system prompt: 私聊环境上下文始终携带会话信息，聊天记录默认关闭", async () => {
+  let fetched = 0
+  const chatEvent = { ...event, friend: { getChatHistory: async () => (fetched++, [{ message_id: 1, sender: { user_id: "u", nickname: "n" }, message: [{ type: "text", text: "旧消息" }] }]) } }
+  const off = await new SystemPromptBuilder({ database, event: chatEvent, skills: { list: async () => [] }, tools: {}, config }).buildRuntimeContext(false, {})
+  assert.match(off, /<chat_context>/)
+  assert.match(off, /你的信息: QQ: s/)
+  assert.match(off, /当前发言人: n\(QQ: u, bot_owner\)/)
+  assert.doesNotMatch(off, /旧消息/)
+  assert.equal(fetched, 0)
+
+  const onConfig = { aigc: { system_prompt: "persona", private_history_enable: true } }
+  const on = await new SystemPromptBuilder({ database, event: chatEvent, skills: { list: async () => [] }, tools: {}, config: onConfig }).buildRuntimeContext(false, {})
+  assert.match(on, /旧消息/)
+  assert.equal(fetched, 1)
+})
+
+test("system prompt: 群聊环境上下文固定携带 50 条聊天记录，可用开关关闭", async () => {
+  let count
+  const groupEvent = {
+    ...event,
+    isGroup: true,
+    group_id: "g",
+    group_name: "G",
+    group: { getChatHistory: async (seq, n) => ((count = n), [{ message_id: 1, sender: { user_id: "u", nickname: "n" }, message: [{ type: "text", text: "群消息" }] }]) },
+  }
+  const on = await new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config }).buildRuntimeContext(false, {})
+  assert.match(on, /群消息/)
+  assert.equal(count, 50)
+
+  const offConfig = { aigc: { system_prompt: "persona", group_history_enable: false } }
+  const off = await new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: offConfig }).buildRuntimeContext(false, {})
+  assert.doesNotMatch(off, /群消息/)
+  assert.match(off, /群信息: G\(ID: g\)/)
+})
+
 test("system prompt: system_policies 不出现在运行时上下文", async () => {
   const builder = new SystemPromptBuilder({ database, event, skills: { list: async () => [] }, tools: {}, config })
   const runtime = await builder.buildRuntimeContext(false, {})

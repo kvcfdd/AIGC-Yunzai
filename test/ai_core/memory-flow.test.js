@@ -26,7 +26,7 @@ const sid = { self_id: "9", user_id: "1" }
 const a = { ...sid, isGroup: true, group_id: "100", group_name: "测试群" }
 const b = { ...a, group_id: "200" }
 const other = { ...a, user_id: "2" }
-const config = { aigc: { group_history_count: 0, adapter: "gemini", model_config: "test", models: [{ name: "test", model: "fixture" }], memory: { enable: true }, embeddings: { enable: false } } }
+const config = { aigc: { group_history_enable: false, adapter: "gemini", model_config: "test", models: [{ name: "test", model: "fixture" }], memory: { enable: true }, embeddings: { enable: false } } }
 function setup(t) {
   const db = new Database(":memory:")
   t.after(() => db.close())

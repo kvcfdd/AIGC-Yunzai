@@ -86,7 +86,7 @@ async function waitForDelivery(taskId) {
 test("异步子代理：前台跨轮追加图片，中止旧模型请求，群聊仅回传新结果并自动 @ 发起人", { timeout: 5000 }, async t => {
   segment.at = qq => ({ type: "at", qq })
   const previous = cfg.aigc
-  cfg.aigc = { ...previous, group_history_count: 0, subagents: [{ name: "review", prompt: "看图", tools: [], background: true }] }
+  cfg.aigc = { ...previous, group_history_enable: false, subagents: [{ name: "review", prompt: "看图", tools: [], background: true }] }
   const e = { self_id: "local", user_id: "123", group_id: "456", isGroup: true, sender: { nickname: "测试" } }
   t.after(() => {
     ai.requestScheduler.abort(e)

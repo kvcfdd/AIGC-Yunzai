@@ -224,19 +224,31 @@ test("群聊和私聊环境上下文保留当前发言与其他成员消息", as
   const db = fixture(t)
   const msg = (id, uid, text) => ({ message_id: id, sender: { user_id: uid, nickname: "人" + uid }, message: [{ type: "text", text }] })
   const chat = { getChatHistory: async () => [msg("22", "1", "插话之前"), msg("23", "1", "当前文本"), msg(23, "2", "其他人"), msg(24, "1", "同文"), msg(25, "1", "同文")] }
-  for (const e of [
-    { ...event, group: chat },
-    { ...event, isGroup: false, friend: chat },
-  ]) {
-    const prompt = builder(db, e)
-    const status = await prompt.buildRuntimeContext(false)
-    assert.match(status, /插话之前/)
-    assert.match(status, /当前文本/)
-    assert.match(status, /其他人/)
-    assert.equal(status.match(/同文/g).length, 2)
-    assert.ok(status.indexOf("其他人") < status.indexOf("当前发言人"))
-    if (e.isGroup) assert.match(await prompt.buildRuntimeContext(true), /当前文本/)
-  }
+  const group = { ...event, group: chat }
+  const groupPrompt = builder(db, group)
+  const groupStatus = await groupPrompt.buildRuntimeContext(false)
+  assert.match(groupStatus, /插话之前/)
+  assert.match(groupStatus, /当前文本/)
+  assert.match(groupStatus, /其他人/)
+  assert.equal(groupStatus.match(/同文/g).length, 2)
+  assert.ok(groupStatus.indexOf("其他人") < groupStatus.indexOf("当前发言人"))
+  assert.match(await groupPrompt.buildRuntimeContext(true), /当前文本/)
+
+  const privateEvent = { ...event, isGroup: false, friend: chat }
+  const privatePrompt = builder(db, privateEvent)
+  const privateDefault = await privatePrompt.buildRuntimeContext(false)
+  assert.match(privateDefault, /<chat_context>/)
+  assert.match(privateDefault, /当前发言人/)
+  assert.doesNotMatch(privateDefault, /插话之前|当前文本|其他人/)
+
+  const enabledConfig = { ...config, aigc: { ...config.aigc, private_history_enable: true } }
+  const enabledPrompt = builder(db, privateEvent, { config: enabledConfig })
+  const privateStatus = await enabledPrompt.buildRuntimeContext(false)
+  assert.match(privateStatus, /插话之前/)
+  assert.match(privateStatus, /当前文本/)
+  assert.match(privateStatus, /其他人/)
+  assert.equal(privateStatus.match(/同文/g).length, 2)
+  assert.ok(privateStatus.indexOf("其他人") < privateStatus.indexOf("当前发言人"))
 })
 
 test("语气词、结束话题和纯情绪回复不发检索请求，明确话题与指代追问分别处理", async t => {

@@ -31,8 +31,11 @@ max_tool_rounds: 30
 # 前台上下文窗口上限（k token），达到后压缩；0 表示关闭
 front_context_window_k: 100
 
-# 群聊记录携带条数，0 则不携带
-group_history_count: 30
+# 群聊环境上下文开关
+group_history_enable: true
+
+# 私聊环境上下文开关
+private_history_enable: false
 
 # 自动分条字符数上限：回复低于该长度时自动分条，有空行按空行分条，否则按换行分条，0 表示关闭
 auto_split_max_chars: 0
