@@ -610,7 +610,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `output/` 负责把模型输出变成平台消息：
 
 - `reply-format.js`：解析 `<voice>`、`<sticker>` 并按出现顺序混排，标签只允许并列，不能嵌套；清除模型复述的系统保留标签；`toMessageSegments` 将 @ 名称或 QQ 与 `[表情名]` 转为消息段；代码块不做自动分条；`[NO_REPLY]` 由对话与工具层判定静默。
-- `reply-sender.js`：文本直发，语音走 TTS，不可用或失败时降级文本，表情包按名称从 `data/sticker` 匹配图片发送，失败降级 QQ 表情文本；处理引用策略、分条发送与段间间隔。
+- `reply-sender.js`：文本直发，语音走 TTS，不可用或失败时降级文本，表情包按名称从 `data/sticker` 匹配图片发送，未匹配时随机发送一个已有表情包，目录为空才降级 `[表情名]` 文本；处理引用策略、分条发送与段间间隔。
 - `voice.js` 与 `tts/`：多服务商 TTS 注册表，按 `aigc.voice` 选择服务商并合成，支持群与用户白名单及可用性判断。
 - `turn-trace.js`：开启 `aigc.show_thinking` 时仅普通前台轮发送的“本轮过程”合并转发，包含思考、工具调用与结果、中间输出，不重复最终正文。
 

@@ -4,7 +4,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { parseReplyParts } from "../../lib/ai_core/output/reply-format.js"
-import { resolveSticker, listStickerFiles } from "../../lib/ai_core/output/sticker.js"
+import { randomSticker, resolveSticker, listStickerFiles } from "../../lib/ai_core/output/sticker.js"
 import { createReplySender } from "../../lib/ai_core/output/reply-sender.js"
 
 globalThis.logger = { warn() {}, error() {} }
@@ -162,7 +162,30 @@ test("output: 一条回复内的多个表情包全部发送", async () => {
   }
 })
 
-test("output: 未匹配到表情包时降级匹配 QQ 表情", async () => {
+test("output: 未匹配到表情包时随机发送一个已有表情包", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "yz-sticker-"))
+  try {
+    await fs.writeFile(path.join(dir, "开心.gif"), "gif")
+    await fs.writeFile(path.join(dir, "无语.png"), "png")
+    const replies = []
+    const record = async msg => replies.push(msg)
+    const sender = createReplySender({
+      event: { isGroup: false, user_id: "1", reply: record },
+      reply: record,
+      config: { aigc: {} },
+      stickerDir: dir,
+    })
+    await sender.sendParts(sender.parseReplyParts("<sticker>不存在</sticker>"))
+    assert.equal(replies.length, 1)
+    assert.equal(replies[0].type, "image")
+    assert.ok([path.join(dir, "开心.gif"), path.join(dir, "无语.png")].includes(replies[0].file))
+    assert.equal((await randomSticker(dir)) !== null, true)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("output: 表情包目录为空时未匹配仍降级匹配 QQ 表情", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "yz-sticker-"))
   try {
     const replies = []
