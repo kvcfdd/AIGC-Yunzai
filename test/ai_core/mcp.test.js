@@ -53,7 +53,7 @@ test("mcp: 工具注册", () => {
   })
   manager._applyTools({ callTool: async () => ({ content: [] }) }, "srv", [{ name: "search", description: "d", inputSchema: { type: "object" } }], 1000)
   assert.equal(registered.length, 1)
-  assert.equal(registered[0].tool.name, "mcp_search")
+  assert.equal(registered[0].tool.name, "mcp_srv_search")
 })
 
 test("mcp: CallToolResult 提取", () => {

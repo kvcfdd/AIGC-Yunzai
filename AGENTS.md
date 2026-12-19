@@ -558,7 +558,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 从 `aigc.mcp.servers` 读取服务器配置；
 - 支持 stdio、Streamable HTTP 与 SSE；
 - 使用官方 MCP SDK Client 连接，处理超时、版本协商与工具列表变更通知；
-- 工具名做清理、长度限制并加 `mcp_` 前缀，注册到全局工具注册中心，来源标记为 `mcp:<server>`；
+- 工具名做清理、长度限制并加 `mcp_<server>_` 前缀，注册到全局工具注册中心，来源标记为 `mcp:<server>`；
 - 工具列表变更时自动同步，下线已移除的工具；关闭管理器时注销全部 MCP 工具；
 - 工具在配置选中后直接挂载，前台与后台都可选中 MCP 工具，后台执行层只拒绝插件来源。
 
@@ -724,7 +724,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 | 新增技能 | `skills/<name>/SKILL.md`、`plugins/<plugin>/agent/skills/` 或 `data/skills/` | 遵循 frontmatter 规范；同名按 用户 > 插件 > 内置 覆盖 |
 | 新增 TTS 服务商 | `lib/ai_core/output/tts/providers/` | 实现 `defaults`、`ready`、`tts`，在 `tts/index.js` 注册；配置 `name` 即服务商标识 |
 | 新增语音转写服务商 | `lib/ai_core/transcription/providers/` | 实现 `defaults`、`transcribe`，按需声明 `requiresKey`，在 `transcription/index.js` 注册；配置在 `aigc.transcription.models`，`name` 为标识 |
-| 新增 MCP Server | `aigc.mcp.servers` | 支持 stdio、http、sse；工具自动注册为 `mcp_*` |
+| 新增 MCP Server | `aigc.mcp.servers` | 支持 stdio、http、sse；工具自动注册为 `mcp_<server>_*` |
 | 新增知识库文档解析 | `lib/ai_core/knowledge/parse.js` | 输出统一 `{ text, title, markdown, mime }`；URL 抓取走 `parseUrl` |
 | 新增 WebUI 核心配置 | `lib/webui/core-configs.js` 与 `store.js` | 增加字段元信息、选项与校验；描述与保存由 `store.js` 组织，表单由 `public/app.js` 渲染 |
 
