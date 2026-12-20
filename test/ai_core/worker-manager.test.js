@@ -46,6 +46,10 @@ function makeTools({ finish } = {}) {
   }
 }
 
+function finishCall(user_summary) {
+  return { tool_calls: [{ id: "end", function: { name: "worker_finish", arguments: JSON.stringify({ status: "done", user_summary }) } }] }
+}
+
 function makeSkills() {
   return { list: async () => [] }
 }
@@ -174,7 +178,7 @@ test("worker: 完成任务并投递结果", async t => {
   const inbox = makeInbox()
   let scans = 0
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "已定位到问题：配置文件第 3 行", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("已定位到问题：配置文件第 3 行") },
     tools: makeTools(),
     skills: {
       list: async () => {
@@ -229,7 +233,7 @@ test("worker: need_input 后 resume 继续执行", async t => {
       finishReason: "tool_calls",
       tool_calls: [{ id: "call_1", function: { name: "request_input", arguments: JSON.stringify({ question: "改 dev 还是 prod？" }) } }],
     },
-    { content: "已改为 prod，超时 10s", finishReason: "stop" },
+    finishCall("已改为 prod，超时 10s"),
   ]
   const manager = createWorkerManager({
     provider: {
@@ -279,15 +283,12 @@ test("worker: done 后 resume 追加 user 消息继续", async t => {
   const database = new Database(":memory:")
   const inbox = makeInbox()
   const calls = []
-  const replies = [
-    { content: "第一段完成", finishReason: "stop" },
-    { content: "第二段完成", finishReason: "stop" },
-  ]
+  const replies = [finishCall("第一段完成"), finishCall("第二段完成")]
   const manager = createWorkerManager({
     provider: {
       chat: async messages => {
         calls.push(messages)
-        return replies.shift() || { content: "完成", finishReason: "stop" }
+        return replies.shift() || finishCall("完成")
       },
     },
     tools: makeTools(),
@@ -408,7 +409,7 @@ test("worker: 结束对话取消该会话任务", async t => {
 test("worker: ensureReady 在 init 失败后补做恢复", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -473,7 +474,7 @@ test("worker: 轮次用尽标记 incomplete", async t => {
 test("worker: 创建任务失败时回滚并释放名额", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -526,7 +527,7 @@ test("worker: 单会话并发限制", async t => {
 test("worker: 前台未发送回复时标记投递失败", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -631,7 +632,7 @@ test("worker: 合成事件只保留身份，不继承会话交互能力", async 
       chat: async () => {
         step++
         if (step === 1) return { content: "", finishReason: "tool_calls", tool_calls: [{ id: "c1", function: { name: "probe_session", arguments: "{}" } }] }
-        return { content: "完成", finishReason: "stop" }
+        return finishCall("完成")
       },
     },
     tools: makeTools({
@@ -677,7 +678,7 @@ test("worker: 中断时丢弃没有结果的 tool_call", async t => {
   const manager = createWorkerManager({
     provider: {
       chat: async messages => {
-        if (messages.some(m => m.role === "tool")) return { content: "完成", finishReason: "stop" }
+        if (messages.some(m => m.role === "tool")) return finishCall("完成")
         return { content: "", finishReason: "tool_calls", tool_calls: [{ id: "c1", function: { name: "slow", arguments: "{}" } }] }
       },
     },
@@ -727,7 +728,7 @@ test("worker: 中断时丢弃没有结果的 tool_call", async t => {
 test("worker: 被合并中止的投递保持 pending 而不是 failed", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -752,7 +753,7 @@ test("worker: 被合并中止的投递保持 pending 而不是 failed", async t 
 test("worker: cancel 可忽略终态任务的未投递提示", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -780,7 +781,7 @@ test("worker: cancel 可忽略终态任务的未投递提示", async t => {
 test("worker: 结束对话清除该会话任务数据", async t => {
   const database = new Database(":memory:")
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config: makeConfig(),
@@ -809,7 +810,7 @@ test("worker: retention 为 0 时不清理", async t => {
   const config = makeConfig({ retention_days: 0 })
   config.bot = { context_retention_days: 0 }
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config,
@@ -834,7 +835,7 @@ test("worker: retention 为 0 时不跟随 bot 保留期", async t => {
   const config = makeConfig({ retention_days: 0 })
   config.bot = { context_retention_days: 30 }
   const manager = createWorkerManager({
-    provider: { chat: async () => ({ content: "完成结果", finishReason: "stop" }) },
+    provider: { chat: async () => finishCall("完成结果") },
     tools: makeTools(),
     skills: makeSkills(),
     config,
@@ -913,17 +914,10 @@ test("worker: 取消不感知 signal 的工具后仍释放并发槽位", async t
       chat: async messages => {
         const text = messages.map(m => m.content || "").join("\n")
         if (text.includes("挂起任务")) return { content: "", finishReason: "tool_calls", tool_calls: [{ id: "c1", function: { name: "hang", arguments: "{}" } }] }
-        return { content: "第二个任务完成", finishReason: "stop" }
+        return finishCall("第二个任务完成")
       },
     },
-    tools: {
-      getDefinitions: () => [],
-      tools: new Map(),
-      execute: async name => {
-        if (name === "hang") return new Promise(() => {})
-        return { name, result: "ok" }
-      },
-    },
+    tools: makeTools({ finish: async name => (name === "hang" ? new Promise(() => {}) : { name, result: "ok" }) }),
     skills: makeSkills(),
     config: makeConfig({ max_concurrent: 1, max_per_user: 1 }),
     logger: globalThis.logger,

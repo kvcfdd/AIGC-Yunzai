@@ -52,6 +52,18 @@ test("action tools: media_load 只加载媒体，不接受文件类型", async (
   }
 })
 
+test("action tools: 后台媒体加载与网页抓取失败作为工具错误", async () => {
+  const worker = { ...master, workerState: { taskId: "t" } }
+  const loaded = await registry.execute("media_load", { source: ["temp/missing.zip"] }, worker)
+  assert.match(loaded.error, /不支持的格式/)
+  const loadedFront = await registry.execute("media_load", { source: ["temp/missing.zip"] }, master)
+  assert.match(loadedFront.result, /不支持的格式/)
+  const fetched = await registry.execute("web_fetch", { url: "not-a-url" }, worker)
+  assert.match(fetched.error, /Invalid URL format/)
+  const fetchedFront = await registry.execute("web_fetch", { url: "not-a-url" }, master)
+  assert.match(fetchedFront.result, /Invalid URL format/)
+})
+
 test("action tools: 同一文件的并行编辑串行执行", async () => {
   const dir = await tempDir()
   const file = path.join(dir, "parallel-edit.txt")

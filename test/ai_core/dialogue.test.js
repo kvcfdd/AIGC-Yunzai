@@ -741,8 +741,8 @@ test("dialogue: 旁听不转发过程", async () => {
   }
   const memory = {
     sessionKey: () => ({ self_id: "s", user_id: "u" }),
-    getMessages: async () => ({ messages: [], summary: "" }),
-    appendRound: async () => {},
+    getGroupMessages: () => [],
+    appendGroupRound() {},
   }
   const tools = { getDefinitions: () => [], execute: async () => ({}) }
   const skills = { list: async () => [], get: async () => null }
@@ -752,6 +752,7 @@ test("dialogue: 旁听不转发过程", async () => {
     self_id: "s",
     user_id: "u",
     group_id: "g",
+    group: { getChatHistory: async () => [event] },
     isGroup: true,
     message: [{ type: "text", text: "闲聊" }],
     msg: "闲聊",
@@ -1290,8 +1291,8 @@ test("dialogue: 旁听不写入主会话 token 计数", async () => {
   }
   const memory = {
     sessionKey: () => ({ self_id: "s", user_id: "ambient" }),
-    getMessages: async () => ({ messages: [], summary: "" }),
-    appendRound: async () => {},
+    getGroupMessages: () => [],
+    appendGroupRound() {},
     getSessionTokens: () => 999,
     setSessionTokens: () => {
       writes++
@@ -1310,7 +1311,8 @@ test("dialogue: 旁听不写入主会话 token 计数", async () => {
   })
   const event = { self_id: "s", user_id: "ambient", group_id: "g", group_name: "G", isGroup: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" } }
 
-  await dialogue.run({ event, userMsg: "hi", isAmbient: true, reply: async () => {} })
+  event.group = { getChatHistory: async () => [event] }
+  assert.equal(await dialogue.run({ event, userMsg: "hi", isAmbient: true, reply: async () => true }), true)
   assert.equal(writes, 0, "旁听不覆盖主会话 token 计数")
 })
 
@@ -1434,4 +1436,212 @@ test("dialogue: 发送返回 error 时投递标记为未发送", async () => {
   await dialogue.run({ event, userMsg: "hi", isAmbient: false, reply: async () => ({ error: [new Error("send failed")] }) })
   assert.equal(event._delivery.sent, false)
   assert.equal(event._delivery.error, "not_sent")
+})
+
+test("dialogue: 模型阶段与准备阶段连续抢占，携带消息的引用背景不丢失", async () => {
+  const entered = Promise.withResolvers()
+  const requests = []
+  const dialogue = createDialogue({
+    provider: {
+      chat: async (messages, { signal }) => {
+        requests.push(messages)
+        if (requests.length === 1) {
+          entered.resolve()
+          await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
+        }
+        return { content: "收到" }
+      },
+    },
+    memory: { sessionKey: () => ({}), getMessages: async () => ({}), appendRound: async () => {} },
+    tools: { getDefinitions: () => [] },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+  })
+  const run = (userMsg, extra = {}) => dialogue.run({ event: { self_id: "s", user_id: "u", group_id: "g", isGroup: true, message: [], ...extra }, userMsg, reply: async () => true })
+  const first = run("X", { reply_id: "7", getReply: async () => ({ message_id: "7", group_id: "g", sender: { user_id: "u" }, message: "最初的引用" }) })
+  await entered.promise
+  await Promise.all([first, run("A"), run("B")])
+  const users = requests.at(-1).filter(m => m.role === "user")
+  assert.deepEqual(
+    users.map(m => m.content),
+    ["X", "A", "B"],
+  )
+  assert.match(users.at(-1)[RUNTIME_CONTEXT], /最初的引用/)
+})
+
+for (const [name, second] of [
+  ["模型请求失败", () => ({ failed: true })],
+  ["模型连接异常", () => Promise.reject(new Error("连接中断"))],
+]) {
+  test(`dialogue: 工具执行后${name}仍落盘已执行的工具记录`, async () => {
+    let calls = 0
+    let retryMessages
+    const stored = []
+    const sent = []
+    const dialogue = createDialogue({
+      provider: {
+        chat: async messages => {
+          calls++
+          if (calls === 1) return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "probe", arguments: "{}" } }] }
+          if (calls === 2) return second()
+          retryMessages = messages
+          return { content: "已恢复" }
+        },
+      },
+      memory: {
+        sessionKey: () => ({ self_id: "s", user_id: "u" }),
+        getMessages: async () => ({ messages: stored[0] || [], summary: "" }),
+        appendRound: async (_, messages) => {
+          stored.push(messages)
+        },
+      },
+      tools: { getDefinitions: () => [], execute: async () => ({ result: "工具结果" }) },
+      skills: { list: async () => [] },
+      scheduler: new RequestScheduler(),
+      config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+    })
+    const event = { self_id: "s", user_id: "u", isPrivate: true, message: [{ type: "text", text: "执行操作" }], msg: "执行操作", sender: { nickname: "U" } }
+    await dialogue.run({ event, userMsg: "执行操作", reply: async (msg, quote) => sent.push({ msg, quote }) })
+    assert.equal(stored.length, 1, "失败轮次只落盘一次")
+    assert.deepEqual(
+      stored[0].map(m => m.role),
+      ["user", "assistant", "tool"],
+    )
+    assert.equal(stored[0][0].content, "执行操作")
+    assert.equal(stored[0][2].content, "工具结果")
+    assert.match(sent[0].msg, /请求失败|休息/)
+    await dialogue.run({ event, userMsg: "继续", reply: async (msg, quote) => sent.push({ msg, quote }) })
+    assert.equal(stored.length, 2)
+    assert.ok(
+      retryMessages.some(m => m.role === "tool" && m.content === "工具结果"),
+      "下一轮仍能读到上次工具执行记录",
+    )
+    assert.equal(sent.at(-1).msg, "已恢复")
+  })
+}
+
+test("dialogue: 分条回复部分失败不算投递成功", async t => {
+  const timeout = setTimeout
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => timeout(fn, ms >= 1000 && ms < 2000 ? 0 : ms, ...args))
+  let parts = 0
+  const dialogue = createDialogue({
+    provider: { chat: async () => ({ content: "第一段\n\n第二段" }) },
+    memory: { sessionKey: () => "s:u", getMessages: async () => ({}), appendRound: async () => {} },
+    tools: { getDefinitions: () => [] },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini", auto_split_max_chars: 200 } },
+  })
+  const event = { self_id: "s", user_id: "u", isGroup: false, isPrivate: true, message: [{ type: "text", text: "hi" }], msg: "hi", sender: { nickname: "U" }, _delivery: { sent: false, error: null } }
+  const result = await dialogue.run({
+    event,
+    userMsg: "hi",
+    reply: async () => (++parts === 2 ? { error: [new Error("第二段发送失败")] } : true),
+  })
+  assert.equal(result, false)
+  assert.equal(parts, 2)
+  assert.equal(event._delivery.sent, false)
+  assert.equal(event._delivery.error, "partial_sent")
+})
+
+test("dialogue: 同一用户连续回复按轮次有序发送", async () => {
+  const aStarted = Promise.withResolvers()
+  const bStored = Promise.withResolvers()
+  const releaseA = Promise.withResolvers()
+  const order = []
+  const dialogue = createDialogue({
+    provider: { chat: async messages => ({ content: messages.some(m => m.content === "A") ? "答复A" : "答复B" }) },
+    memory: {
+      sessionKey: () => ({ self_id: "s", user_id: "order" }),
+      getMessages: async () => ({ messages: [], summary: "" }),
+      appendRound: async (_, messages) => {
+        if (messages.some(m => m.content === "B")) bStored.resolve()
+      },
+    },
+    tools: { getDefinitions: () => [] },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+  })
+  const mkEvent = text => ({ self_id: "s", user_id: "order", isPrivate: true, message: [{ type: "text", text }], msg: text, sender: { nickname: "U" } })
+  const replyA = async () => {
+    order.push("A")
+    aStarted.resolve()
+    await releaseA.promise
+    return true
+  }
+  const replyB = async () => {
+    order.push("B")
+    return true
+  }
+  const first = dialogue.run({ event: mkEvent("A"), userMsg: "A", reply: replyA })
+  await aStarted.promise
+  const second = dialogue.run({ event: mkEvent("B"), userMsg: "B", reply: replyB })
+  await bStored.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(order, ["A"], "上一轮发送未完成时下一轮不插队")
+  releaseA.resolve()
+  await Promise.all([first, second])
+  assert.deepEqual(order, ["A", "B"])
+})
+
+test("dialogue: 工具直接发送进入同一会话发送队列", async () => {
+  const aStarted = Promise.withResolvers()
+  const releaseA = Promise.withResolvers()
+  const toolStarted = Promise.withResolvers()
+  const order = []
+  const dialogue = createDialogue({
+    provider: {
+      chat: async messages => {
+        const last = messages.at(-1)
+        if (last.role === "user" && last.content === "A") return { content: "答复A" }
+        if (last.role === "user" && last.content === "B") return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "send_tool", arguments: "{}" } }] }
+        return { content: "答复B" }
+      },
+    },
+    memory: { sessionKey: () => ({ self_id: "s", user_id: "queue" }), getMessages: async () => ({ messages: [], summary: "" }), appendRound: async () => {} },
+    tools: {
+      getDefinitions: () => [],
+      execute: async (name, args, ctx) => {
+        toolStarted.resolve()
+        await ctx.enqueueSend(() => ctx.event.reply("工具消息"))
+        return { result: "已发送" }
+      },
+    },
+    skills: { list: async () => [] },
+    scheduler: new RequestScheduler(),
+    config: { aigc: { models: [{ name: "m", model: "m" }], model_config: "m", adapter: "gemini" } },
+  })
+  const mkEvent = text => ({
+    self_id: "s",
+    user_id: "queue",
+    isPrivate: true,
+    message: [{ type: "text", text }],
+    msg: text,
+    sender: { nickname: "U" },
+    reply: async msg => {
+      order.push(String(msg))
+      return true
+    },
+  })
+  const replyA = async () => {
+    order.push("A")
+    aStarted.resolve()
+    await releaseA.promise
+    return true
+  }
+  const replyB = async () => {
+    order.push("答复B")
+    return true
+  }
+  const first = dialogue.run({ event: mkEvent("A"), userMsg: "A", reply: replyA })
+  await aStarted.promise
+  const second = dialogue.run({ event: mkEvent("B"), userMsg: "B", reply: replyB })
+  await toolStarted.promise
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(order, ["A"], "工具发送也等待上一轮回复发送完成")
+  releaseA.resolve()
+  await Promise.all([first, second])
+  assert.deepEqual(order, ["A", "工具消息", "答复B"])
 })

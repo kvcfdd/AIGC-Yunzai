@@ -1,6 +1,7 @@
 /config/*
 !/config/default_config
 /CLAUDE.md
+/AGENTS.md
 /logs
 /node_modules
 /plugins/*

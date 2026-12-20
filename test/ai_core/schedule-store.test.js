@@ -87,3 +87,100 @@ test("schedule: 触发时注入 source=schedule", async t => {
   assert.deepEqual(injected[0], { self_id: "9", user_id: "1", group_id: "100", text: "[定时任务] 提醒喝水", source: "schedule" })
   assert.equal(store.get(row.id), null, "一次性任务触发后删除")
 })
+
+test("schedule: 一次性任务投递失败保留重试，成功后删除", async t => {
+  const database = new Database(":memory:")
+  const injected = []
+  const store = new ScheduleStore()
+  const savedBot = globalThis.Bot
+  globalThis.Bot = { bots: { 9: {} } }
+  t.after(() => {
+    if (savedBot === undefined) delete globalThis.Bot
+    else globalThis.Bot = savedBot
+    store.shutdown()
+    database.close()
+  })
+  let result = { accepted: true, delivered: false, deliveryError: "failed" }
+  await store.init({
+    inject: async params => {
+      injected.push(params)
+      return result
+    },
+    database,
+  })
+
+  const row = store.create({ self_id: "9", user_id: "1", prompt: "提醒喝水", at: "2099-01-01 09:30" })
+  await store._fire(row.id)
+  let saved = store.get(row.id)
+  assert.ok(saved, "投递失败不能删除一次性任务")
+  assert.equal(saved.failures, 1)
+  assert.ok(saved.next_run_at > Date.now())
+
+  result = { accepted: true, delivered: true }
+  await store._fire(row.id)
+  saved = store.get(row.id)
+  assert.equal(saved, null, "后续投递成功再删除")
+  assert.equal(injected.length, 2)
+})
+
+test("schedule: 一次性任务投递达到重试上限后停止并保留记录", async t => {
+  const database = new Database(":memory:")
+  const injected = []
+  const store = new ScheduleStore()
+  const savedBot = globalThis.Bot
+  globalThis.Bot = { bots: { 9: {} } }
+  t.after(() => {
+    if (savedBot === undefined) delete globalThis.Bot
+    else globalThis.Bot = savedBot
+    store.shutdown()
+    database.close()
+  })
+  await store.init({
+    inject: async params => {
+      injected.push(params)
+      return { accepted: false, reason: "trigger_rejected" }
+    },
+    database,
+  })
+
+  const row = store.create({ self_id: "9", user_id: "1", prompt: "提醒喝水", at: "2099-01-01 09:30" })
+  for (let i = 0; i < 3; i++) await store._fire(row.id)
+  const saved = store.get(row.id)
+  assert.ok(saved)
+  assert.equal(saved.failures, 3)
+  assert.equal(saved.next_run_at, null)
+  assert.equal(injected.length, 3)
+
+  await store._fire(row.id)
+  assert.equal(injected.length, 3, "达到上限后不再重复触发")
+  const restored = new ScheduleStore()
+  await restored.init({ inject: async () => {}, database })
+  assert.ok(restored.get(row.id), "重启恢复后保留失败记录")
+  restored.shutdown()
+})
+
+test("schedule: 失败重试任务停机超过 24 小时后恢复仍继续重试", async t => {
+  const database = new Database(":memory:")
+  const store = new ScheduleStore()
+  const savedBot = globalThis.Bot
+  globalThis.Bot = { bots: { 9: {} } }
+  t.after(() => {
+    if (savedBot === undefined) delete globalThis.Bot
+    else globalThis.Bot = savedBot
+    store.shutdown()
+    database.close()
+  })
+  await store.init({ inject: async () => ({ accepted: true, delivered: true }), database })
+  const row = store.create({ self_id: "9", user_id: "1", prompt: "提醒喝水", at: "2099-01-01 09:30" })
+  const old = Date.now() - 25 * 3600 * 1000
+  database.prepare("UPDATE aigc_schedule SET failures = ?, at = ?, next_run_at = ? WHERE id = ?").run(1, old, old, row.id)
+  store.shutdown()
+
+  const restored = new ScheduleStore()
+  await restored.init({ inject: async () => ({ accepted: true, delivered: true }), database })
+  const saved = restored.get(row.id)
+  assert.ok(saved, "失败重试任务停机超期不应删除")
+  assert.equal(saved.failures, 1)
+  assert.ok(saved.next_run_at > Date.now(), "恢复后安排重试")
+  restored.shutdown()
+})

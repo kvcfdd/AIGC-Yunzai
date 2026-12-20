@@ -114,13 +114,12 @@ export class AigcFallback extends plugin {
     try {
       // 清除时间点在等待之前确定：命令之后到达的新消息不能被一并排除
       const clearedAt = Date.now()
-      // 先取消后台任务，再中止并等待前台在途请求，避免清除之后继续写入便签
+      // 中止并等待前台在途请求，后台任务和异步子代理随结束对话清理。
       const scheduler = Bot.aigc.requestScheduler
       const waitRequests = requests => (requests.length ? Promise.race([Promise.allSettled(requests.map(req => req.done)), new Promise(resolve => setTimeout(resolve, 5000))]) : Promise.resolve())
       if (all) {
-        await Bot.aigc.worker?.clearAll?.()
         const requests = [...scheduler.requests.values()]
-        scheduler.abortAll()
+        scheduler.abortAll({ keepSubagents: true })
         await waitRequests(requests)
         await Bot.aigc.memory.clearAllMemory({ now: clearedAt })
         await clearPersistentMemory({ scope: "users" })
@@ -128,9 +127,8 @@ export class AigcFallback extends plugin {
         return this.reply("已清除全部用户的记忆（近期摘录、记忆故事与个人便签）", true)
       }
 
-      await Bot.aigc.worker?.clearByUser?.({ event: this.e })
       const request = scheduler.get(this.e)
-      scheduler.abort(this.e)
+      scheduler.abort(this.e, { keepSubagents: true })
       await waitRequests(request ? [request] : [])
       await Bot.aigc.memory.clearMemory(this.e.self_id, this.e.user_id, { now: clearedAt })
       await clearPersistentMemory({ scope: "user", event: this.e })

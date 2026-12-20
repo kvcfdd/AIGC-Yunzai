@@ -31,7 +31,7 @@ max_tool_rounds: 30
 # 前台上下文窗口上限（k token），达到后压缩；0 表示关闭
 front_context_window_k: 100
 
-# 群聊环境上下文开关
+# 群聊环境上下文开关，旁听需要成功获取群聊记录
 group_history_enable: true
 
 # 私聊环境上下文开关
@@ -126,6 +126,8 @@ multimodal:
 
 # 旁听模式：按概率或关键词触发，LLM自己决定要不要回
 proactive_group_chat:
+  # 群友引用本 Bot 的消息时也触发旁听，仍遵守静默期
+  reply_to_bot: false
   # 触发关键词
   keywords:
   #  - 云崽

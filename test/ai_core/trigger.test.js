@@ -236,3 +236,42 @@ test("trigger: 前缀过滤对群 @ 与旁听路径同样生效", async () => {
   assert.equal((await evaluateTrigger({ event: groupAt, scheduler, aigc })).accepted, false)
   assert.equal((await evaluateTrigger({ event: groupAmbient, scheduler, aigc })).accepted, false)
 })
+
+test("引用 Bot 触发旁听需显式开启，复核群、消息编号与冷却，不提升到主动对话", async () => {
+  let calls = 0
+  const group = {
+    self_id: "1",
+    user_id: "2",
+    group_id: "3",
+    isGroup: true,
+    reply_id: "4",
+    message: [
+      { type: "reply", id: "4" },
+      { type: "text", text: "然后呢" },
+    ],
+    getReply: async () => {
+      calls++
+      return { group_id: "3", message_id: "4", sender: { user_id: "1" } }
+    },
+  }
+  const check = (extra = {}, active = false, enable = true) => evaluateTrigger({ event: { ...group, ...extra }, scheduler: { ...scheduler, hasActive: () => active }, aigc: { proactive_group_chat: { probability: 0, reply_to_bot: enable } } })
+  assert.equal((await check({}, false, false)).accepted, false)
+  assert.equal(calls, 0)
+  assert.equal((await check()).isAmbient, true)
+  assert.equal((await check({ group_id: "5" })).accepted, false)
+  assert.equal((await check({ reply_id: "6" })).accepted, false)
+  const before = calls
+  assert.equal((await check({}, true)).accepted, false)
+  await evaluateTrigger({ event: { ...group }, scheduler: { ...scheduler, lastFinishedAt: Date.now }, aigc: { proactive_group_chat: { reply_to_bot: true } } })
+  assert.equal(calls, before, "活跃或静默期间不发起引用查询")
+  assert.equal(
+    (
+      await check({
+        getReply: async () => {
+          throw new Error("找不到")
+        },
+      })
+    ).accepted,
+    false,
+  )
+})

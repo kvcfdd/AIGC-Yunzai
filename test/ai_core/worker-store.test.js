@@ -127,3 +127,18 @@ test("worker store: 群会话按 group_id 隔离", t => {
   assert.equal(store.countActive({ self_id: "9", user_id: "1", group_id: "100" }), 1)
   assert.equal(store.countActive({ self_id: "9", user_id: "1", group_id: "200" }), 0)
 })
+
+test("旧任务库补齐计划与插话字段，重复初始化保留原记录", t => {
+  const { store, database } = makeStore(t)
+  createTask(store)
+  store.appendUserMessage("t1", "旧任务")
+  database.exec("ALTER TABLE aigc_worker_task DROP COLUMN progress_json; ALTER TABLE aigc_worker_task DROP COLUMN pending_json")
+  for (let i = 0; i < 2; i++) {
+    const restored = new WorkerStore()
+    restored.init({ database })
+    const row = restored.get("t1")
+    assert.equal(row.pending_json, "[]")
+    assert.equal(row.progress_json, "{}")
+    assert.equal(restored.loadMessages(row).messages[0].content, "旧任务")
+  }
+})

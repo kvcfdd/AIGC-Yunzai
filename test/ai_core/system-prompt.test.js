@@ -318,3 +318,29 @@ test("system prompt: 选择的服务商填写 Key 且白名单外时提示语音
   const keyOnlyBuilder = new SystemPromptBuilder({ database, event: groupEvent, skills: { list: async () => [] }, tools: {}, config: keyOnly })
   assert.match(await keyOnlyBuilder.buildRuntimeContext(false, {}), /<permission_policy note="部分操作当前不可用">[\s\S]*语音回复 `<voice>`/, "填写 Key 后即可提示")
 })
+
+test("群话题：引用链优先，略过穿插话题，短追问回到原发言者", async () => {
+  const history = [
+    { message_id: 11, sender: { user_id: "u" }, message: [{ type: "text", text: "明天打羽毛球吗" }] },
+    { message_id: 12, sender: { user_id: "v" }, message: [{ type: "text", text: "吃火锅吗" }] },
+    {
+      message_id: 13,
+      sender: { user_id: "s" },
+      message: [
+        { type: "reply", id: "11" },
+        { type: "text", text: "羽毛球可以" },
+      ],
+    },
+    { message_id: 14, sender: { user_id: "v" }, message: [{ type: "text", text: "吃晚饭了" }] },
+  ]
+  const group = { ...event, isGroup: true, group_id: "g", group: { getChatHistory: async () => history } }
+  async function topic(query, reply_id) {
+    const builder = new SystemPromptBuilder({ database, event: { ...group, reply_id }, config, tools: registry() })
+    builder.setKnowledgeQuery(query)
+    return (await builder.buildRuntimeContext(false)).match(/<group_topic[^>]*>(.*?)<\/group_topic>/)?.[1]
+  }
+  assert.match(await topic("你觉得呢", "13"), /#11 → #13；参与者：u、s；你参与过/)
+  assert.match(await topic("羽毛球在哪打"), /#11 → #13/)
+  assert.match(await topic("那后来呢"), /#11；参与者：u/)
+  assert.equal(await topic("完全无关的内容"), undefined)
+})

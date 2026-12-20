@@ -21,12 +21,12 @@ test("request_input: 仅后台可用且问题不能为空", async () => {
   await assert.rejects(() => tool.execute({ question: " " }, { workerState: {} }), /question 不能为空/)
 })
 
-test("worker_finish: 只接受 done 与 failed", async () => {
+test("worker_finish: 只接受 done、incomplete 与 failed", async () => {
   const tool = tools.tools.get("worker_finish")
   const state = { outcome: null }
   await tool.execute({ status: "done", user_summary: "已完成" }, { workerState: state })
   assert.equal(state.outcome.status, "done")
-  await assert.rejects(() => tool.execute({ status: "need_input", user_summary: "问" }, { workerState: { outcome: null } }), /done \/ failed/)
+  await assert.rejects(() => tool.execute({ status: "need_input", user_summary: "问" }, { workerState: { outcome: null } }), /done \/ incomplete \/ failed/)
 })
 
 test("worker 生命周期工具: 同一任务不能重复进入终态", async () => {
