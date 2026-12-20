@@ -126,6 +126,8 @@ multimodal:
 
 # 旁听模式：按概率或关键词触发，LLM自己决定要不要回
 proactive_group_chat:
+  # 群友引用本 Bot 的消息时也触发旁听，仍遵守静默期
+  reply_to_bot: false
   # 触发关键词
   keywords:
   #  - 云崽

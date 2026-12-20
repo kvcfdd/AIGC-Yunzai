@@ -58,11 +58,16 @@ test("plugin command: 文本拦截，图片发送并返回给模型", async () =
     },
   }
   const bot = { adapter: [{ id: "GSUIDClient", onMessage: async e => reports.push(e) }] }
+  let queued = 0
   const res = await executePluginCommand({
     event,
     command: "#测试",
     bot,
     logger: globalThis.logger,
+    enqueueSend: task => {
+      queued++
+      return task()
+    },
     dispatch: async e => {
       await e.reply("插件返回的文本")
       await e.reply([segment.image(PNG), "附加说明"])
@@ -73,6 +78,7 @@ test("plugin command: 文本拦截，图片发送并返回给模型", async () =
   assert.equal(res.text, "插件返回的文本\n附加说明")
   assert.equal(res.images.length, 1)
   assert.match(res.images[0], /^data:image\//)
+  assert.equal(queued, 1, "插件非文本发送经过当前轮次发送队列")
   assert.equal(sent.length, 1)
   assert.equal(sent[0][0].type, "image")
   assert.equal(sent[0][0].file, PNG)

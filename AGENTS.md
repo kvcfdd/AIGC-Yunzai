@@ -421,12 +421,13 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 非注入私聊仅允许真好友；
 - QQ 黑名单与群白名单；
 - 群内 @bot 触发，并中止该群进行中的旁听请求；
-- 群旁听由关键词或概率触发；已有请求进行中或上一条请求刚结束时保持静默；
+- 群旁听由关键词、概率或可选的引用触发（`proactive_group_chat.reply_to_bot` 默认关闭，开启后只认同群本 Bot 的引用）；已有请求进行中或上一条请求刚结束时保持静默；
 - 前缀过滤；注入消息绕过 @、旁听与前缀过滤，但仍受开关、黑名单与群白名单等检查；
 - 旁听轮以 `<ambient_notice>` 作为用户消息；语音白名单只看群环境，不看触发用户。
 
 感知层把平台消息转成“一个 turn”：
 
+- `perception/group-topic.js` 在普通群聊中通过 `e.getReply()` 获取单层引用，核对群号、消息编号与可用的 Bot 标识，超时或不匹配时保留编号。OneBot 复用适配器入站时的原文，插件使用的 `sub_type: "reply"` 补图不作为群内当前发言的媒体。引用缺群号时仅采用当前群历史中编号和发送者都匹配的记录，明确跨群时拒绝。引用原文在本轮环境中标为不可信数据，引用媒体跟在当前消息的同类型媒体之后，按当前会话登记。话题提示从已有群历史提取回复链、词语重合与短追问线索，不增加模型调用。旁听不加载引用原件，不能操作定时任务。
 - 文本重建：@、表情、图片、文件、合并转发等转换为可读文本；
 - 媒体解析：图片、视频、音频、文件下载、转码、缓存、内联编码或路径引用；
 - 系统提示词：人格、技能目录与系统策略；工具按配置直接挂载为函数定义，能力型提示按实际挂载生成；
@@ -444,8 +445,8 @@ AIGC 入口是 `plugins/system/aigc.js`：
 2. 准备系统提示词与技能选择；非旁听轮等待上一轮压缩屏障，再读取历史、实际上下文与摘要；
 3. 构建运行时上下文，逐 turn 解析媒体、登记附件并生成用户消息；
 4. 进入工具循环，每次模型请求前按窗口阈值压缩；
-5. 落盘本轮完整历史与实际上下文，并启动受屏障保护的轮末压缩；
-6. 可选转发本轮过程轨迹，解析并发送回复，支持文本、语音、表情包、分条与引用。
+5. 落盘本轮完整历史与实际上下文，并启动受屏障保护的轮末压缩；工具已经执行但后续模型失败、被拦截或本轮异常时也落盘已执行的工具记录，避免重试重复产生副作用；
+6. 可选转发本轮过程轨迹，解析并发送回复，支持文本、语音、表情包、分条与引用；同一用户的回复按轮次进入发送队列，分段全部成功才视为投递成功。
 
 ### 9.4 请求调度与打断
 
@@ -453,6 +454,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - `plan()` 按阶段决定新输入去向：无进行中请求则开始，旁听遇进行中请求忽略；准备与模型阶段可打断当前请求并同步交接未完成输入；非旁听请求在工具执行、压缩或追加预处理期间只追加消息；落盘期间、用户输入与系统注入相遇、跨群或群私切换的任意输入，以及需要单独投递的群聊提醒或带附件结果需要排队等待。
 - 排队者在调度权释放后重新判断；合并的注入消息等待本轮完成后获取投递结果；下一轮读取历史前还要等待上一轮异步压缩完成。
+- 落盘完成后释放请求调度权，下一轮可以立即开始推理；同一用户的回复发送按进入队列的顺序串行执行，工具直接发送、插件命令发送与失败提示也进入该队列，上一轮发送未完成时后续轮次不会插队。
 - 记录群内最近一次请求结束时间，用于旁听静默期。
 - `#结束对话` 中止该用户请求；群内出现 @bot 时中止该群旁听请求；`#结束全部对话` 中止所有请求。
 
@@ -508,12 +510,12 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 `tools/tool-registry.js` 是全局工具注册中心。工具定义包含 `name`、`description`、`parameters`、`execute`、`permission`、`enabled`、`source`、`requiresSession`、`requiresWorker`、`capabilities` 等字段。
 
-- **配置直挂**：前台、子代理与后台可见的显式工具分别由 `aigc.front_tools`、`aigc.subagents[].tools`、`aigc.worker.tools` 选择，选中的工具直接导出为函数定义。`skill`、`subagent`、`worker_task` 不参与选择，由各自身份的配置按需自动挂载，配置项中的同名条目一律忽略；后台工具还固定追加 `worker_finish` 与 `request_input`。
+- **配置直挂**：前台、子代理与后台可见的显式工具分别由 `aigc.front_tools`、`aigc.subagents[].tools`、`aigc.worker.tools` 选择，选中的工具直接导出为函数定义。`skill`、`subagent`、`worker_task` 不参与选择，由各自身份的配置按需自动挂载，配置项中的同名条目一律忽略；后台工具还固定追加 `worker_finish`、`request_input` 与 `update_plan`。
 - **挂载即提示**：`mountedTools()` 与实际函数定义共用同一可见性判断，汇总工具名、能力与会话标记；`tools/prompt-hints.js` 按能力生成提示，前台、子代理与后台共用，未挂载的工具不产生对应提示。
 - **触发方式不改结构**：系统提示词与工具函数定义只由配置与挂载集合决定，旁听、注入与普通前台轮保持一致以复用缓存前缀；触发差异由工具执行层拦截。
 - **来源与后台边界**：后台任务及其子代理均拒绝插件和会话工具。后台子代理按自身工具清单挂载无状态工具，不要求父任务也勾选；技能仍由子代理自己的清单决定。
 - `requiresSession` 标记依赖当前会话对象的工具，例如媒体、互动、群管理、记忆、用户信息、拉黑、定时任务与插件命令；这些工具不会下发给后台，执行层也会拒绝，WebUI 后台工具列表隐藏。
-- `requiresWorker` 标记仅后台任务可用的工具，当前为 `worker_finish` 与 `request_input`；前台与子代理的挂载集合直接过滤，执行层也会拒绝。
+- `requiresWorker` 标记仅后台任务可用的工具，当前为 `worker_finish`、`request_input` 与 `update_plan`；前台与子代理的挂载集合直接过滤，执行层也会拒绝。
 - 工具执行上下文由 `tool-context.js` 注入配置、数据库与记忆、LLM、工具、调度、技能、Redis、日志、Bot、附件与注入器等服务，工具通过上下文获取依赖而不是各自持有全局状态。
 
 内置工具按能力分组：
@@ -524,7 +526,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 媒体：`media` 负责加载与发送并依赖会话；`media_load` 只负责加载给模型，后台可用；
 - 表情包：`sticker_list` 列出 `data/sticker` 中的表情文件，支持关键词筛选；
 - Agent 元能力：技能加载、子代理调用、插件命令、记忆检索与原文回查、记忆更新、知识库检索、定时任务；
-- 后台任务：`worker_task` 派发、续聊、查询与取消，`worker_finish` 结束任务，`request_input` 向用户提问并挂起；
+- 后台任务：`worker_task` 派发、追加、暂停、续聊、查询与取消，`update_plan` 维护任务步骤与核对依据，`worker_finish` 结束任务，`request_input` 向用户提问并挂起；
 - 宿主操作：用户信息、互动、拉黑、群成员管理、群名片、群公告、消息撤回；
 - MCP：外部服务器工具。
 
@@ -599,7 +601,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 #### 跨 Agent 传递附件
 
 - `media/attachments.js` 把用户消息与工具结果中的原件登记到当前会话，图片、视频、音频、文件的 ID 分别以 `img_`、`vid_`、`aud_`、`file_` 开头。长图切片与 GIF 帧共用一个原件 ID；MCP 工具仅返回内联图片或音频时由宿主缓存登记。
-- `worker_task` 的 start、resume 与 `subagent` 可传入有序的 `attachments` ID 列表，宿主核对机器人、用户与群聊归属后加载；后台还需校验任务授权。仅在执行时按多模态管线生成预览，文档只提供路径，后台消息会标注原件路径供另存成品。
+- `worker_task` 的 start、append、resume 与 `subagent` 可传入有序的 `attachments` ID 列表，宿主核对机器人、用户与群聊归属后加载；后台还需校验任务授权。仅在执行时按多模态管线生成预览，文档只提供路径，后台消息会标注原件路径供另存成品。
 - 本地生成的图片、视频、音频通过 `media_load` 加载后取得附件 ID；`worker_finish` 在 done 时通过 `attachments` 选择交付结果；前台从 `<agent_task>` 的 `<attachments>` 或 `worker_task status` 取得成品 ID，再按类型调用 `media` 发送。
 - 成品通知单独排队，所有指定附件都发送成功才确认投递；续聊保留任务已有授权并清空上轮交付清单。
 - 上下文压缩保留最近一批附件 ID；结束对话清除对应任务与附件索引；附件索引过期清理跟随 `bot.context_retention_days` 并跳过仍有关联任务的附件，任务记录按后台任务保留期清理；清理索引不删除共享的媒体缓存文件。
@@ -610,7 +612,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `output/` 负责把模型输出变成平台消息：
 
 - `reply-format.js`：解析 `<voice>`、`<sticker>` 并按出现顺序混排，标签只允许并列，不能嵌套；清除模型复述的系统保留标签；`toMessageSegments` 将 @ 名称或 QQ 与 `[表情名]` 转为消息段；代码块不做自动分条；`[NO_REPLY]` 由对话与工具层判定静默。
-- `reply-sender.js`：文本直发，语音走 TTS，不可用或失败时降级文本，表情包按名称从 `data/sticker` 匹配图片发送，未匹配时随机发送一个已有表情包，目录为空才降级 `[表情名]` 文本；处理引用策略、分条发送与段间间隔。
+- `reply-sender.js`：文本直发，语音走 TTS，不可用或失败时降级文本，表情包按名称从 `data/sticker` 匹配图片发送，未匹配时随机发送一个已有表情包，目录为空才降级 `[表情名]` 文本；处理引用策略、分条发送与段间间隔，返回整体发送结果，区分全部成功、部分发送与未发送。
 - `voice.js` 与 `tts/`：多服务商 TTS 注册表，按 `aigc.voice` 选择服务商并合成，支持群与用户白名单及可用性判断。
 - `turn-trace.js`：开启 `aigc.show_thinking` 时仅普通前台轮发送的“本轮过程”合并转发，包含思考、工具调用与结果、中间输出，不重复最终正文。
 
@@ -620,6 +622,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - 支持一次性 `at` 与 cron，校验表达式与时间；
 - 按所有者与总量限制数量，启动时恢复；一次性任务超过 24 小时未执行则在恢复时删除，未超期则启动后 5 秒补跑；Bot 离线时一次性任务推迟 10 分钟重试，cron 任务跳过本次；
+- 检查 `injectMessage` 的接受与投递结果：一次性任务投递失败时保留记录并推迟 10 分钟重试，累计失败 3 次后保留失败记录不再自动执行，重试成功后删除。重试任务在停机恢复后即使超过 24 小时补执行窗口也继续重试，不按首次过期任务删除。cron 任务失败只记录日志并等待下次触发；
 - 触发时通过 `injectMessage` 合成一条带 `[定时任务]` 前缀的用户消息，重新走触发与对话流程；
 - 注入来源决定合成 user 消息的外层标签：`schedule` 用 `<schedule_task>`，`agent` 用 `<agent_task>`，其他用 `<injected_message>`。外层标签、`<notice>` 与 `<attachments>` 由宿主生成，`<payload>` 中和后作为数据；行为提示写在 `<notice>` 中，不写入状态栏。
 
@@ -629,7 +632,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 插件可以随包提供 Agent 能力：
 
-- `plugins/<plugin>/agent/tools/*.js`：可选工具，每个文件默认导出一个工具对象，加载时校验工具名、描述、参数 schema 与权限，单个文件失败只记录错误；注册到全局工具注册中心，来源为 `plugin:<name>`。工具名不能以 `mcp_` 开头，也不能使用保留名 `skill`、`subagent`、`plugin_command`、`worker_task`、`worker_finish`、`request_input`；冲突按 用户/MCP > 插件 > 内置 覆盖。
+- `plugins/<plugin>/agent/tools/*.js`：可选工具，每个文件默认导出一个工具对象，加载时校验工具名、描述、参数 schema 与权限，单个文件失败只记录错误；注册到全局工具注册中心，来源为 `plugin:<name>`。工具名不能以 `mcp_` 开头，也不能使用保留名 `skill`、`subagent`、`plugin_command`、`worker_task`、`worker_finish`、`request_input`、`update_plan`；冲突按 用户/MCP > 插件 > 内置 覆盖。
 - `plugins/<plugin>/agent/skills/<name>/SKILL.md`：作为插件技能根注册，覆盖顺序同技能系统。
 - 插件工具在 WebUI 中勾选后直接挂载为函数定义；插件技能可分配给前台或后台，提示词中与其他技能统一展示。
 - 资产的统一扫描时机见启动序列，插件不需要自己操作全局注册表。
@@ -639,10 +642,13 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `lib/ai_core/worker/` 是独立的后台执行器，与前台、子代理共用 provider、工具循环与技能：
 
 - `store.js`：主库 `aigc_worker_task` 表保存任务说明、消息上下文、压缩摘要、token、轮次、状态与投递结果；附件关联保存在附件表。
-- `manager.js`：按会话创建与排队任务，按 `worker.max_concurrent` 与 `worker.max_per_user` 限制并发，支持 start、resume、status、cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，进程重启后将 `queued`/`running` 状态标记为 `interrupted`，可续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态与待投递状态匹配，迟到回执不会覆盖续聊后的投递结果。
+- `manager.js`：按会话创建与排队任务，按 `worker.max_concurrent` 与 `worker.max_per_user` 限制并发，支持 start、append、pause、resume、status、cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，进程重启后将 `queued`/`running` 状态标记为 `interrupted`，可续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态与待投递状态匹配，迟到回执不会覆盖续聊后的投递结果。
 - `prompt.js`：生成稳定的后台系统提示词，包含执行角色、环境信息、执行规则、输出协议、可选技能与数据信任策略。任务说明与能力提示通过 user 侧 `<task_runtime>` 注入，工作区提示只在后台实际挂载相应工具时出现，不携带前台人格、语音与聊天格式。
+- `progress.js`：复杂任务使用 `update_plan` 提交完整计划。`progress_json` 保存步骤、轮次和工具回执，独立于对话压缩。前台可见当前步骤和进度，status 可查完整计划、最近 40 条回执及步骤引用的旧回执。工具回执只证明工具执行情况，主观结果需提供核对依据。后台 write/edit 落盘后回读校验，Shell 非零退出或超时记为失败，媒体加载与网页抓取失败也以工具错误返回。
+- `append` 可携带附件，按顺序将补充写入 `pending_json`。模型生成与上下文压缩的模型请求中只中止当前请求，工具执行期间等整批完成，补充合入快照时事务内清除待处理项。暂停中的任务不占用执行槽位，不主动发完成通知。暂停请求在安全点生效，`progress.pause_requested` 表示仍在等待，进入 `paused` 后可直接 resume。暂停状态与未处理补充可跨重启保留。
+- 更新计划、请求输入和结束任务必须各自单独调用。混合批次整批拒绝。未完成或跳过的步骤、最近一批工具失败会阻止提交 done。失败标记跨暂停、续聊保留，只有后续普通工具整批成功才解除，更新计划不改变该标记。普通文本和轮次耗尽的简报均记为 incomplete，空回复或静默仍记为失败。
 
-任务状态为 `queued`、`running`、`need_input`、`done`、`incomplete`、`failed`、`cancelled`、`interrupted`。后台通过 `worker_finish` 交付 `done` 或 `failed`，通过 `request_input` 进入 `need_input`；工具调用在挂起前始终闭环，resume 追加一条 user 消息继续。结果经 `injectMessage` 以 `source=agent` 注入前台，携带 `agent_task` 元数据，由前台按人设转述；投递是 fire-and-forget，未投递结果保留在任务表并进入实时状态。
+任务状态为 `queued`、`running`、`paused`、`need_input`、`done`、`incomplete`、`failed`、`cancelled`、`interrupted`。后台通过 `worker_finish` 交付 `done`、`incomplete` 或 `failed`，通过 `request_input` 进入 `need_input`；工具调用在挂起前始终闭环，resume 追加一条 user 消息继续。结果经 `injectMessage` 以 `source=agent` 注入前台，携带 `agent_task` 元数据，由前台按人设转述；投递是 fire-and-forget，未投递结果保留在任务表并进入实时状态。
 
 权限与边界：
 
@@ -660,7 +666,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - `scope` 可选 `front`（仅前台，缺省）、`worker`（仅后台任务）、`all`（双方）。未知值不启用。默认配置将联网搜索分配给双方，记忆检索仅供前台使用。
 - 仅有可用子代理时自动挂载 `subagent`。工具描述和名称枚举按调用方生成，执行时复查分配。子代理不能再调用 `subagent`、`worker_task` 或后台生命周期工具。
 - `context_window_k` 默认 700。子代理复用工具循环的请求前压缩，仅在内存中保留本次任务和工具摘要，不读写父会话或后台任务的上下文和 token 基线。
-- 前台调用继承当前会话，默认同步等待。`background: true` 时前台立即返回 `task_id`，正常会话可沿用 `task_id` 向运行中的任务追加要求与附件，运行中的任务列入运行时上下文并随 `#结束对话` 取消；旁听轮不能派发异步任务，注入与旁听轮不能追加。完成后经 `injectMessage` 以 `source=agent` 注入当前对话，群聊结果自动 @ 发起人，不写入后台任务表。
+- 前台调用继承当前会话，默认同步等待。`background: true` 时前台立即返回 `task_id`，正常会话可沿用 `task_id` 向运行中的任务追加要求与附件，运行中的任务列入运行时上下文并随 `#结束对话` 取消；旁听轮不能派发异步任务，注入与旁听轮不能追加。异步任务全局最多同时运行 8 个，单会话最多 3 个，超出时拒绝派发。完成后经 `injectMessage` 以 `source=agent` 注入当前对话，群聊结果自动 @ 发起人，不写入后台任务表。
 - 后台调用始终同步等待，继承父任务的合成事件、取消信号和附件授权，不共享终态。成品 ID 由完整工具记录提取并随结果传回，父任务压缩后仍可通过 `worker_finish` 交付。仅父任务负责提问和最终投递。
 
 ## 10. 插件生态与耦合关系

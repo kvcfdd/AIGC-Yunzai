@@ -1172,11 +1172,16 @@ Bot.adapter.push(
     async enrichMessage(data) {
       const reply = data.message.find(i => i.type === "reply")
       if (reply?.id) {
+        // 入站时已请求原文，群聊插件和 Agent 复用同一份结果，获取失败时也沿用该结果。
+        let source = null
+        if (data.message_type === "group") data.getReply = async () => source
         try {
           const src = await data.bot.sendApi("get_msg", { message_id: reply.id })
-          const srcMsg = src?.data?.message ?? src?.message
-          if (srcMsg) {
-            const parsed = this.parseMsg(srcMsg)
+          const msg = src?.data ?? src
+          if (msg?.message) {
+            const parsed = this.parseMsg(msg.message)
+            for (const seg of parsed) if (!seg.url && seg.file_url) seg.url = seg.file_url
+            source = { ...msg, message: parsed }
             const images = parsed
               .filter(i => i.type === "image")
               .map(i => i.url || i.file_url || i.file)

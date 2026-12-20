@@ -3,7 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import tools from "../../lib/ai_core/tools/tool-registry.js"
 import { RequestScheduler } from "../../lib/ai_core/core/request-scheduler.js"
-import { activeSubagents } from "../../lib/ai_core/core/background-subagents.js"
+import { activeSubagents, cancelSubagents } from "../../lib/ai_core/core/background-subagents.js"
 import { frontToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
 import "../../lib/ai_core/tools/builtin/SubagentTool.js"
 
@@ -529,4 +529,33 @@ test("subagent: 工具执行期间连续追加，工具只执行一次，按顺�
   assert.equal(notices[0].agent_task.task_id, task_id)
   assert.deepEqual(activeSubagents(group), [])
   await assert.rejects(delegate(ctx, { task_id }), /已结束/)
+})
+
+test("subagent: 后台异步任务有单会话与全局并发上限", async () => {
+  const hang = { chat: () => new Promise(() => {}) }
+  const makeCtx = event => ({
+    event,
+    config: makeConfig([background]),
+    tools: fakeTools,
+    llm: hang,
+    injectMessage: async () => ({ accepted: true }),
+  })
+  const events = [group, group, group]
+  for (const event of events) assert.match(await delegate(makeCtx(event)), /已转交/)
+  await assert.rejects(delegate(makeCtx({ ...group })), /当前会话的后台子代理数量已达上限/)
+  for (const event of events) cancelSubagents(event)
+  await new Promise(resolve => setImmediate(resolve))
+
+  const globalEvents = []
+  try {
+    for (let i = 0; i < 8; i++) {
+      const event = { self_id: "9", user_id: "1", isGroup: true, group_id: String(200 + i) }
+      globalEvents.push(event)
+      assert.match(await delegate(makeCtx(event)), /已转交/)
+    }
+    await assert.rejects(delegate(makeCtx({ self_id: "9", user_id: "1", isGroup: true, group_id: "300" })), /后台子代理数量已达上限/)
+  } finally {
+    for (const event of globalEvents) cancelSubagents(event)
+    await new Promise(resolve => setImmediate(resolve))
+  }
 })

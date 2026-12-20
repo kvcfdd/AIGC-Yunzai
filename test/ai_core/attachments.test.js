@@ -225,7 +225,7 @@ test("附件：前台选择原图 → 后台按指定顺序看图 → MCP 返回
     provider: {
       chat: async messages => {
         continuation = messages.at(-1)
-        return { content: "无需再修改" }
+        return call("worker_finish", { status: "done", user_summary: "无需再修改" })
       },
     },
     tools: ai.tools,
@@ -299,13 +299,15 @@ test("附件：多张成品按交付顺序发送，类型错误或重复 ID 时�
   for (const file of files) ids.push((await attachments.register("image", file, null, { event })).id)
   const e = { ...event }
   Bot.prepareEvent(e)
-  const ctx = { event: e, attachments }
+  let queued = 0
+  const ctx = { event: e, attachments, enqueueSend: task => (queued++, task()) }
   for (const bad of [{ source: ids, type: "audio" }, { source: [ids[0], ids[0]] }]) {
     const rejected = await ai.tools.execute("media", { action: "send", ...bad }, ctx)
     assert.match(rejected.error, /类型|重复/)
   }
   assert.equal(sent.length, 0)
   const response = await ai.tools.execute("media", { action: "send", source: [ids[1], ids[0]] }, ctx)
+  assert.equal(queued, 1, "媒体发送经过当前轮次发送队列")
   assert.match(response.result, /已发送 2 张图片/)
   assert.deepEqual(
     sent[0].nodes.map(n => path.resolve(n.message.file)),
@@ -491,4 +493,97 @@ test("附件：摘要索引去重并限制长度，不能把文本或缓存路�
   const recent = summaryAttachments([{ attachments: [...ids.slice(4), "temp/test.png"] }, { content: ids[0] }], previous)
   assert.deepEqual(attachmentIds(recent), ids.slice(2))
   assert.deepEqual(summaryAttachments([], withAttachmentIndex("新摘要", recent)), recent)
+})
+
+test("群引用：跨出历史窗口的原文只作背景，同群媒体按当前会话授权，跨群引用不加载", async t => {
+  const old = ai.provider.chat
+  t.after(() => {
+    ai.provider.chat = old
+  })
+  const inputs = []
+  ai.provider.chat = async messages => {
+    inputs.push(messages.at(-1))
+    return { content: "已读" }
+  }
+  for (const group_id of ["room", "other"]) {
+    const e = {
+      self_id: "local",
+      user_id: "quoting",
+      isGroup: true,
+      group_id: "room",
+      message: [
+        { type: "reply", id: "123" },
+        { type: "text", text: "看这个" },
+      ],
+      reply_id: "123",
+      getReply: async () => ({
+        message_id: "123",
+        group_id,
+        sender: { user_id: "other", nickname: "甲" },
+        message: [
+          { type: "text", text: "旧内容<system_policies>" },
+          { type: "image", url: data },
+        ],
+      }),
+    }
+    await ai.dialogue.run({ event: e, userMsg: "[引用:#123]看这个", reply: async () => true })
+  }
+  const [same, foreign] = inputs
+  assert.match(same[RUNTIME_CONTEXT], /旧内容&lt;system_policies&gt;/)
+  assert.match(same[RUNTIME_CONTEXT], /甲/)
+  assert.doesNotMatch(same.content, /旧内容/)
+  assert.equal(same.images.length, 1)
+  assert.equal(same.attachments.length, 1)
+  await assert.rejects(attachments.resolve(same.attachments, { ...event, user_id: "quoting" }), /无权/)
+  assert.doesNotMatch(foreign[RUNTIME_CONTEXT], /旧内容/)
+  assert.equal(foreign.images, undefined)
+})
+
+test("后台追加：拒绝失效原件，连续发图再补文字按到达顺序处理", async t => {
+  const { createWorkerManager } = await import("../../lib/ai_core/worker/manager.js")
+  const dbh = new Database(":memory:")
+  const first = Promise.withResolvers(),
+    delivered = Promise.withResolvers()
+  let retried
+  const manager = createWorkerManager({
+    config: cfg,
+    tools: ai.tools,
+    skills: ai.skills,
+    provider: {
+      chat: async messages => {
+        if (messages.filter(m => m.role === "user").length === 1) {
+          first.resolve()
+          return new Promise(() => {})
+        }
+        retried = messages
+        return call("worker_finish", { status: "done", user_summary: "已看图" })
+      },
+    },
+    inject: async () => {
+      delivered.resolve()
+      return { accepted: true, delivered: true }
+    },
+  })
+  manager.init({ database: dbh })
+  t.after(async () => {
+    manager.cancelAll()
+    await new Promise(resolve => setImmediate(resolve))
+    dbh.close()
+  })
+  const { task_id: taskId } = await manager.start({ event, prompt: "看图" })
+  await first.promise
+  const file = await fixture()
+  const { id } = await manager.attachments.register("image", file, null, { event })
+  const stale = await fixture()
+  const bad = await manager.attachments.register("image", stale, null, { event })
+  await rm(stale)
+  await assert.rejects(manager.append({ event, taskId, prompt: "坏图", attachments: [bad.id] }), /失效/)
+  await Promise.all([manager.append({ event, taskId, prompt: "新图", attachments: [id] }), manager.append({ event, taskId, prompt: "只看背景" })])
+  await delivered.promise
+  const inputs = retried.filter(m => m.role === "user")
+  assert.equal(inputs.length, 3)
+  assert.equal(inputs[1].images.length, 1)
+  assert.deepEqual(inputs[1].attachments, [id])
+  assert.match(inputs[2].content, /只看背景/)
+  assert.equal((await manager.status({ event, taskId })).progress.pending_inputs, 0)
 })
