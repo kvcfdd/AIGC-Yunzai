@@ -224,6 +224,30 @@ test("失败后暂停提问与更新计划都不能代替核验，成功重查�
   assert.match(requests[0][0].content, /\d+\. 多步骤任务先单独调用 update_plan/)
 })
 
+test("后台提交时超过窗口仍立即交付，续聊才压缩已保存的上下文", async t => {
+  const calls = []
+  const { act, wait, notices, manager } = setup(
+    t,
+    async (messages, { channel }) => {
+      calls.push(channel)
+      if (channel === "memory") return { content: "上一轮已核对完成" }
+      return { ...finish(), usage: { total_tokens: 12000 } }
+    },
+    undefined,
+    { context_window_k: 10 },
+  )
+  const { task_id: id } = await act("start", null, "核对")
+  const row = await wait(id, "done")
+  assert.equal(row.delivery_status, "delivered")
+  assert.equal(notices[0].text, "已核对")
+  assert.deepEqual(calls, ["worker"])
+  assert.equal(manager.store.loadMessages(manager.store.get(id)).messages.at(-1).name, "worker_finish")
+  await act("resume", id, "继续核对")
+  await wait(id, "done")
+  assert.deepEqual(calls, ["worker", "memory", "worker"])
+  assert.equal(manager.store.get(id).context_summary, "上一轮已核对完成")
+})
+
 test("暂停可中止正在进行的上下文压缩模型请求", async t => {
   const summaryStarted = Promise.withResolvers()
   let summarySignal

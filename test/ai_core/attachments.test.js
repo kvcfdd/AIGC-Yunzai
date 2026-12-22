@@ -1,7 +1,7 @@
 import { HISTORY_SUMMARY, RUNTIME_CONTEXT } from "../../lib/ai_core/llm/message-builders.js"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { readFile, rm, writeFile, mkdir } from "node:fs/promises"
+import { readFile, rm, writeFile, mkdir, truncate } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import path from "node:path"
 import Database from "better-sqlite3"
@@ -74,9 +74,9 @@ function call(name, args) {
   return { tool_calls: [{ id: "call_" + name, type: "function", function: { name, arguments: JSON.stringify(args) } }] }
 }
 
-async function waitForDelivery(taskId) {
+async function waitForDelivery(taskId, owner = event) {
   for (let i = 0; i < 300; i++) {
-    const row = await ai.worker.status({ event, taskId })
+    const row = await ai.worker.status({ event: owner, taskId })
     if (row.delivery_status !== "pending") return row
     await new Promise(resolve => setTimeout(resolve, 10))
   }
@@ -451,6 +451,71 @@ test("附件：后台加载本地成品，临时输出删除后仍可交付，�
   assert.equal(await ai.worker.clearByUser({ event: e }), 1)
   await assert.rejects(attachments.resolve([id], e), /失效/)
   assert.equal(database.prepare("SELECT count(*) AS n FROM aigc_worker_attachment WHERE task_id=?").get(taskId).n, 0)
+})
+
+test("后台生成的普通文件按任务登记快照，前台按 ID 交付并确认回执", async t => {
+  const e = { ...event, user_id: "report" }
+  const name = "核对结果-" + randomUUID() + ".csv"
+  const file = path.resolve("temp", name)
+  const content = "项目,结果\n附件,已核对"
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, content)
+  t.after(() => rm(file, { force: true }))
+  const uploaded = []
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", event => {
+    prepare(event)
+    event.friend = { sendFile: async (file, name) => uploaded.push({ name, text: await readFile(file, "utf8") }) }
+  })
+  let fileId
+  const channels = []
+  ai.provider.chat = async (messages, { channel, tools }) => {
+    const last = messages.at(-1)
+    channels.push(channel)
+    if (channel === "worker") {
+      if (last.role === "user") {
+        const definition = tools.find(t => t.function.name === "media_load").function
+        assert.ok(definition.parameters.properties.type.enum.includes("file"))
+        return call("media_load", { type: "file", source: [file] })
+      }
+      if (last.is_error) throw new Error(last.content)
+      fileId = last.attachments[0]
+      await rm(file)
+      return { ...call("worker_finish", { status: "done", user_summary: "已整理表格", attachments: [fileId] }), usage: { total_tokens: 800000 } }
+    }
+    if (channel === "memory") throw new Error("交付时不应压缩")
+    if (last.role === "tool") return { content: "[NO_REPLY]" }
+    return call("media", { action: "send", source: last.attachments })
+  }
+  const { task_id: taskId } = await ai.worker.start({ event: e, prompt: "整理表格" })
+  const result = await waitForDelivery(taskId, e)
+  assert.equal(result.status, "done", result.error)
+  assert.equal(result.delivery_status, "delivered", result.delivery_error)
+  assert.match(fileId, /^file_/)
+  assert.deepEqual(result.attachments, [fileId])
+  assert.deepEqual(uploaded, [{ name, text: content }])
+  assert.deepEqual(channels, ["worker", "worker", "main", "main"])
+  await assert.rejects(attachments.resolve([fileId], event), /无权/)
+  await assert.rejects(attachments.resolve([fileId], e, "another"), /无权/)
+})
+
+test("后台登记普通文件时拒绝远程地址、空文件和超限文件，失败计入工具回执", async t => {
+  const file = path.resolve("temp", "empty-" + randomUUID() + ".txt")
+  await mkdir(path.dirname(file), { recursive: true })
+  await writeFile(file, "")
+  t.after(() => rm(file, { force: true }))
+  const ctx = { event, workerState: { taskId: "t_empty" }, attachments }
+  const expectFailure = async source => {
+    const [result] = await executeToolBatch(call("media_load", { type: "file", source: [source] }).tool_calls, ai.tools, ctx)
+    assert.equal(result.is_error, true)
+    assert.equal(result.attachments, undefined)
+    assert.equal(result.file_paths, undefined)
+  }
+  await expectFailure("https://example.invalid/file.csv")
+  await expectFailure("data:text/plain;base64,YQ==")
+  await expectFailure(file)
+  await truncate(file, 20 * 1024 * 1024 + 1)
+  await expectFailure(file)
 })
 
 test("附件：一个原件仅签发一个 ID，长图切片和普通文件保持原件对应关系", async () => {

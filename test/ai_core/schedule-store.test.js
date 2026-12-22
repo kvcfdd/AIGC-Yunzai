@@ -18,6 +18,21 @@ test("schedule: cron 与 at 校验", () => {
   assert.throws(() => parseAt("2099/01/01 10:00"), /格式/)
 })
 
+test("schedule: 旧库自动补齐通知分段字段并保留原任务", async t => {
+  const database = new Database(":memory:")
+  const store = new ScheduleStore()
+  t.after(() => {
+    store.shutdown()
+    database.close()
+  })
+  await store.init({ database })
+  const task = store.create({ self_id: "9", user_id: "1", prompt: "提醒", at: "2099-01-01 09:30" })
+  store.shutdown()
+  database.exec("ALTER TABLE aigc_schedule DROP COLUMN reply_json")
+  await store.init({ database })
+  assert.deepEqual(store.get(task.id), task)
+})
+
 test("schedule: 创建/列出/删除", async t => {
   const database = new Database(":memory:")
   const store = new ScheduleStore()

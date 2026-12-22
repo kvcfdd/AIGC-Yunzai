@@ -301,7 +301,7 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 - `aigc_group_context` 按 Bot 账号和群号隔离，每行保存一轮群内 @ 或旁听的完整消息序列，供本群旁听使用。
 - `aigc_memory_story` 保存按天按话题切分的故事，包含时间段、大意、重要性、原文与向量状态，支持全文检索与向量检索；`aigc_memory_note` 保存用户与群的长期便签；`aigc_memory_meta` 保存清除时间点、按天墓碑与向量签名。
 - `aigc_memory_recent` 保存短期续聊摘录，`aigc_memory_event` 保存故事话题与来源，`aigc_memory_link` 保存故事关系，`aigc_memory_batch` 缓存多批故事整理的已完成批次输出，失败重试时复用并在整日写入后清除。
-- `aigc_schedule` 保存持久化定时任务。
+- `aigc_schedule` 保存定时任务，`reply_json` 保存一次性任务的通知批次和待发送分段。
 - `aigc_worker_task` 保存后台任务的上下文、状态、token 与投递结果；`aigc_attachment` 保存会话附件索引；`aigc_worker_attachment` 关联任务与可用原件或成品顺序，不存媒体二进制。
 - `aigc:token:*` 与 `Yz:count:*` 是用量与消息统计键，按保留期清理。
 
@@ -470,7 +470,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 工具轮附带的中间文本照常写入上下文与完整历史，但不对外发送；开启过程轨迹时作为“中间输出”列出。
 - 工具结果可携带文本、图片、音频、视频与文件路径；大输出可截断或落盘；工具调用组可压缩成摘要并保留最近部分。
 - 个人会话、后台和子代理分别按 `aigc.front_context_window_k`、`aigc.worker.context_window_k` 和 `aigc.subagents[].context_window_k` 触发压缩，单位为千 token，0 关闭压缩。历史压缩优先保留最近约 1/10 的轮次，至少 3 轮、最多 10 轮。旁听的历史和本轮工具过程均跳过压缩。
-- 每次模型请求前检查窗口。本轮工具摘要会合并紧邻的上一份工具摘要，保留附件索引和当前轮次提示。前台和后台还会在轮末检查压缩，前台通过屏障保护下一轮读取。子代理的窗口随本次执行结束而释放。
+- 每次模型请求前检查窗口。本轮工具摘要会合并紧邻的上一份工具摘要，保留附件索引和当前轮次提示。前台还会在轮末异步检查压缩，通过屏障保护下一轮读取。后台结束时直接保存快照和 token 数，续聊时在模型请求前按需压缩。子代理的窗口随本次执行结束而释放。
 - 同一循环被前台、子代理与后台任务复用，通过 `toolPolicy` 限制可用工具，并把压缩摘要随结果返回供后台续聊。
 
 模块分工：
@@ -528,7 +528,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 文件系统：`read`、`write`、`edit`、`glob`、`grep`；
 - Shell：按平台注册 `pwsh` 或 `bash`，仅 bot_owner 可执行；
 - Web：`web_search`、`web_fetch`；
-- 媒体：`media` 负责加载与发送并依赖会话；`media_load` 只负责加载给模型，后台可用；
+- 媒体工具 `media` 依赖会话，负责加载与发送。`media_load` 负责加载媒体供模型理解，后台还可用它登记普通文件。
 - 表情包：`sticker_list` 列出 `data/sticker` 中的表情文件，支持关键词筛选；
 - Agent 元能力：技能加载、子代理调用、插件命令、记忆检索与原文回查、记忆更新、知识库检索、定时任务；
 - 后台任务：`worker_task` 派发、追加、暂停、续聊、查询与取消，`update_plan` 维护任务步骤与核对依据，`worker_finish` 结束任务，`request_input` 向用户提问并挂起；
@@ -607,7 +607,8 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - `media/attachments.js` 把用户消息与工具结果中的原件登记到当前会话，图片、视频、音频、文件的 ID 分别以 `img_`、`vid_`、`aud_`、`file_` 开头。长图切片与 GIF 帧共用一个原件 ID；MCP 工具仅返回内联图片或音频时由宿主缓存登记。
 - `worker_task` 的 start、append、resume 与 `subagent` 可传入有序的 `attachments` ID 列表，宿主核对机器人、用户与群聊归属后加载；后台还需校验任务授权。仅在执行时按多模态管线生成预览，文档只提供路径，后台消息会标注原件路径供另存成品。
-- 本地生成的图片、视频、音频通过 `media_load` 加载后取得附件 ID；`worker_finish` 在 done 时通过 `attachments` 选择交付结果；前台从 `<agent_task>` 的 `<attachments>` 或 `worker_task status` 取得成品 ID，再按类型调用 `media` 发送。
+- 后台通过 `media_load` 加载本地生成的图片、视频、音频并取得附件 ID。表格、报告等普通文件指定 `type=file`，每次登记一个工作区内的非空文件，上限 20 MB。宿主缓存文件快照，返回受会话和任务授权限制的 `file_` 附件 ID。
+- `worker_finish` 在 done 时通过 `attachments` 按顺序选择交付结果。前台从 `<agent_task>` 的 `<attachments>` 或 `worker_task status` 取得成品 ID，依次调用 `media` 发送。连续图片可合并发送，其他附件逐个发送。
 - 成品通知单独排队，所有指定附件都发送成功才确认投递；续聊保留任务已有授权并清空上轮交付清单。
 - 上下文压缩保留最近一批附件 ID；结束对话清除对应任务与附件索引；附件索引过期清理跟随 `bot.context_retention_days` 并跳过仍有关联任务的附件，任务记录按后台任务保留期清理；清理索引不删除共享的媒体缓存文件。
 - 附件授权仅约束附件解析与媒体工具，独立的文件、Shell、MCP 工具仍遵循各自权限。
@@ -626,10 +627,11 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `schedule/` 把定时任务持久化到 SQLite：
 
 - 支持一次性 `at` 与 cron，校验表达式与时间；
-- 同一会话内允许合并的定时任务、后台结果和通用注入共享最终投递回执。准备或模型生成期间的连续交接、工具执行或压缩期间的追加都遵循此规则。成功后逐条删除一次性任务，逐条更新 cron 任务的执行时间。
-- 按所有者与总量限制数量，启动时恢复；一次性任务超过 24 小时未执行则在恢复时删除，未超期则启动后 5 秒补跑；Bot 离线时一次性任务推迟 10 分钟重试，cron 任务跳过本次；
-- 检查 `injectMessage` 的接受与投递结果：一次性任务投递失败时保留记录并推迟 10 分钟重试，累计失败 3 次后保留失败记录不再自动执行，重试成功后删除。重试任务在停机恢复后即使超过 24 小时补执行窗口也继续重试，不按首次过期任务删除。cron 任务失败只记录日志并等待下次触发；
-- 触发时通过 `injectMessage` 合成一条带 `[定时任务]` 前缀的用户消息，重新走触发与对话流程；
+- 触发时通过 `injectMessage` 合成一条带 `[定时任务]` 前缀的用户消息，走触发与对话流程。同一会话内允许合并的定时任务、后台结果和通用注入共享最终投递回执。定时任务开始发送或执行可能改变外部状态的操作后，后续注入单独排队。
+- 一次性任务在执行写操作、异步派发、调用无法确认只读的工具或直接发送前，先在数据库中停止原指令的自动重试。同步子代理按实际调用判断。工具已成功发送且最终回复为 `[NO_REPLY]` 时按投递成功结算。操作可能已生效又没有可补发的回复时，保留失败记录供核对。
+- 一次性任务发送最终回复前保存全部分段，每成功发送一段就移除该段。失败或重启后只补发剩余分段，跳过模型与工具执行。合并的通知共用一个批次，补发一次后逐条结算。
+- 生成失败且只执行了只读操作、平台明确拒发且没有其他操作生效、通知分段发送失败时，均推迟 10 分钟重试。一次性任务累计失败 3 次后保留记录并停止自动执行，成功后删除。cron 任务每次独立执行，失败只记录日志并等待下次触发。
+- 按所有者与总量限制数量。启动时删除首次执行已过期 24 小时的一次性任务，其他已到期任务在启动后 5 秒补跑。重试和待补发通知不受 24 小时限制。Bot 离线时一次性任务推迟 10 分钟重试，cron 任务跳过本次。
 - 注入来源决定合成 user 消息的外层标签：`schedule` 用 `<schedule_task>`，`agent` 用 `<agent_task>`，其他用 `<injected_message>`。外层标签、`<notice>` 与 `<attachments>` 由宿主生成，`<payload>` 中和后作为数据；行为提示写在 `<notice>` 中，不写入状态栏。
 
 `injectMessage` 是公开的注入原语：插件、定时任务、子代理与后台 Agent 都可以向指定用户或群注入合成消息，并返回是否接受与投递结果。
@@ -648,7 +650,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `lib/ai_core/worker/` 是独立的后台执行器，与前台、子代理共用 provider、工具循环与技能：
 
 - `store.js`：主库 `aigc_worker_task` 表保存任务说明、消息上下文、压缩摘要、token、轮次、状态与投递结果；附件关联保存在附件表。
-- `manager.js`：按会话创建与排队任务，按 `worker.max_concurrent` 与 `worker.max_per_user` 限制并发，支持 start、append、pause、resume、status、cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，进程重启后将 `queued`/`running` 状态标记为 `interrupted`，可续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态与待投递状态匹配，迟到回执不会覆盖续聊后的投递结果。
+- `manager.js` 按会话创建与排队任务，按 `worker.max_concurrent` 与 `worker.max_per_user` 限制并发，支持 start、append、pause、resume、status、cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，任务结束时在同一事务内提交最终快照、成品清单和任务状态，再通知前台。进程重启后将 `queued`/`running` 状态标记为 `interrupted`，可续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态与待投递状态匹配，迟到回执不会覆盖续聊后的投递结果。
 - `prompt.js`：生成稳定的后台系统提示词，包含执行角色、环境信息、执行规则、输出协议、可选技能与数据信任策略。任务说明与能力提示通过 user 侧 `<task_runtime>` 注入，工作区提示只在后台实际挂载相应工具时出现，不携带前台人格、语音与聊天格式。
 - `progress.js`：复杂任务使用 `update_plan` 提交完整计划。`progress_json` 保存步骤、轮次和工具回执，独立于对话压缩。前台可见当前步骤和进度，status 可查完整计划、最近 40 条回执及步骤引用的旧回执。工具回执只证明工具执行情况，主观结果需提供核对依据。后台 write/edit 落盘后回读校验，Shell 非零退出或超时记为失败，媒体加载与网页抓取失败也以工具错误返回。
 - `append` 可携带附件，按顺序将补充写入 `pending_json`。模型生成与上下文压缩的模型请求中只中止当前请求，工具执行期间等整批完成，补充合入快照时事务内清除待处理项。暂停中的任务不占用执行槽位，不主动发完成通知。暂停请求在安全点生效，`progress.pause_requested` 表示仍在等待，进入 `paused` 后可直接 resume。暂停状态与未处理补充可跨重启保留。
@@ -661,7 +663,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 任务绑定 `self_id + user_id + group_id`，其他会话不可查看、续聊或取消。
 - 前台派发、续聊、查询或取消默认仅 bot_owner 可用；`worker.allow_others` 开启后其他用户也可使用。后台执行不继承会话权限，始终以内部执行器身份运行。
 - 工具策略在 `ToolRegistry.execute` 强制执行；函数定义过滤只影响模型可见性；后台执行层拒绝插件工具，MCP 工具由 `aigc.worker.tools` 选中后可用。
-- 后台合成事件包含会话标识与内部执行器身份，以及由群号推导的 `isGroup`、`isPrivate`、`message_type`，不继承群、好友、成员或 `reply`。后台通过 `media_load` 读取图片、视频与音频。后台可以同步调用分配给自己的子代理，不能再派发后台任务。
+- 后台合成事件包含会话标识与内部执行器身份，以及由群号推导的 `isGroup`、`isPrivate`、`message_type`，不继承群、好友、成员或 `reply`。后台通过 `media_load` 读取图片、视频与音频或登记普通文件。后台可以同步调用分配给自己的子代理，不能再派发后台任务。
 - 前台工具由 `aigc.front_tools` 选择，默认配置包含 `media`、`schedule_task`、`memory_update`；有效子代理、前台技能与后台任务开关分别自动挂载 `subagent`、`skill`、`worker_task`。仅 bot_owner 且前台挂载带 `workspace` 能力的工具时才注入 `<workspace_context>`。旁听与 agent 结果注入轮由工具执行层拦截 `worker_task` 并返回提示。
 - `#结束对话` 取消并清除该会话的后台任务数据，`#结束全部对话` 清空全部任务记录。
 

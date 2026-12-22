@@ -10,7 +10,8 @@ import { openSubagent } from "../../lib/ai_core/core/background-subagents.js"
 const database = new Database(":memory:")
 db.open = () => database
 cfg.db = { storage: ":memory:" }
-cfg.aigc = { enable: true, private_chat_enable: true, model_config: "test", adapter: "gemini", models: [{ name: "test", model: "test" }], front_tools: ["schedule_task"], worker: { enable: true, tools: [] } }
+cfg.aigc = { enable: true, private_chat_enable: true, model_config: "test", adapter: "gemini", models: [{ name: "test", model: "test" }], front_tools: ["schedule_task", "media"], worker: { enable: true, tools: [] } }
+globalThis.segment = { file: (file, name) => ({ type: "file", file, name }) }
 globalThis.plugin = class {}
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, cyan: s => s, red: s => s }
 const sent = []
@@ -116,6 +117,193 @@ test("定时任务在工具阶段追加其他注入后再次合并，所有调�
   const results = await Promise.all([first, second, inject("提醒开会")])
   assert.equal(tool.mock.callCount(), 1)
   for (const result of results) assert.deepEqual(result, { accepted: true, result: false, delivered: false, deliveryError: "blocked" })
+})
+
+const at = "2099-01-01 09:30"
+const call = (name, args) => ({ tool_calls: [{ id: "action", function: { name, arguments: JSON.stringify(args) } }] })
+const sendFile = () => call("media", { action: "send", source: ["skills/skill-authoring/SKILL.md"], type: "file" })
+
+test("一次性任务通过工具发文件后静默，重复触发和并发调度均只发送一次", async t => {
+  const before = sent.length
+  const task = ai.schedule.create({ self_id: "9", user_id: "11", prompt: "发送文件", at })
+  t.mock.method(ai.provider, "chat", async messages => (messages.at(-1).role === "user" ? sendFile() : { content: "[NO_REPLY]" }))
+  await Promise.all([ai.schedule._fire(task.id), ai.schedule._fire(task.id)])
+  assert.equal(ai.schedule.get(task.id), null)
+  assert.deepEqual(
+    sent.slice(before).map(m => m.name),
+    ["SKILL.md"],
+  )
+})
+
+test("写操作后模型失败，停机恢复和再次触发都不能重复创建任务", async t => {
+  const owner = { self_id: "9", user_id: "12" }
+  const task = ai.schedule.create({ ...owner, prompt: "创建下次提醒", at })
+  const child = "下次提醒"
+  t.mock.method(ai.provider, "chat", async messages => (messages.at(-1).role === "user" ? call("schedule_task", { action: "create", prompt: child, at }) : { failed: true }))
+  await ai.schedule._fire(task.id)
+  const saved = ai.schedule.get(task.id)
+  assert.equal(saved.next_run_at, null)
+  assert.equal(saved.failures, 1)
+  ai.schedule.shutdown()
+  await ai.schedule.init({ database, inject: ai.injectMessage })
+  await ai.schedule._fire(task.id)
+  assert.equal(ai.schedule.list(owner).filter(row => row.prompt === child).length, 1)
+  for (const row of ai.schedule.list(owner)) ai.schedule.remove(row.id)
+})
+
+test("一次性任务已执行后分段发送失败，重启后只补发失败段", async t => {
+  const owner = { self_id: "9", user_id: "13" }
+  const task = ai.schedule.create({ ...owner, prompt: "生成提醒并通知", at })
+  const replies = []
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", e => {
+    prepare(e)
+    e.reply = async msg => {
+      replies.push(msg)
+      return replies.length !== 2
+    }
+  })
+  const timer = setTimeout
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => timer(fn, ms >= 1000 && ms < 2000 ? 0 : ms, ...args))
+  const original = cfg.aigc
+  cfg.aigc = { ...original, auto_split_max_chars: 100 }
+  t.after(() => {
+    cfg.aigc = original
+  })
+  const provider = t.mock.method(ai.provider, "chat", async messages => (messages.at(-1).role === "user" ? call("schedule_task", { action: "create", prompt: "实际提醒", at }) : { content: "第一段\n第二段\n第三段" }))
+  await ai.schedule._fire(task.id)
+  assert.ok(ai.schedule.get(task.id).next_run_at > Date.now())
+  ai.schedule.shutdown()
+  await ai.schedule.init({ database, inject: ai.injectMessage })
+  await ai.schedule._fire(task.id)
+  assert.equal(provider.mock.callCount(), 2)
+  assert.deepEqual(replies, ["第一段", "第二段", "第三段", "第二段"])
+  assert.equal(ai.schedule.get(task.id), null)
+  assert.equal(ai.schedule.list(owner).length, 1)
+  for (const row of ai.schedule.list(owner)) ai.schedule.remove(row.id)
+})
+
+test("合并的定时通知失败后共用一份补发内容，并发补发不重跑模型", { timeout: 5000 }, async t => {
+  const owner = { self_id: "9", user_id: "14" }
+  const a = ai.schedule.create({ ...owner, prompt: "提醒甲", at })
+  const b = ai.schedule.create({ ...owner, prompt: "提醒乙", at })
+  const replies = []
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", e => {
+    prepare(e)
+    e.reply = async text => replies.push(text) > 1
+  })
+  const provider = t.mock.method(ai.provider, "chat", async () => ({ content: "合并提醒甲乙" }))
+  const fire = () => Promise.all([ai.schedule._fire(a.id), ai.schedule._fire(b.id)])
+  await fire()
+  assert.ok(ai.schedule.get(a.id).reply_json)
+  assert.equal(ai.schedule.get(a.id).reply_json, ai.schedule.get(b.id).reply_json)
+  await fire()
+  assert.deepEqual(replies, ["合并提醒甲乙", "合并提醒甲乙"])
+  assert.equal(provider.mock.callCount(), 1)
+  assert.deepEqual(ai.schedule.list(owner), [])
+})
+
+test("明确拒发可重试，工具已送达后模型失败则停止重放", async t => {
+  const task = ai.schedule.create({ self_id: "9", user_id: "15", prompt: "发送文件", at })
+  let attempts = 0
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", e => {
+    prepare(e)
+    e.reply = async () => ++attempts > 1
+  })
+  t.mock.method(ai.provider, "chat", async messages => (messages.at(-1).role === "user" ? sendFile() : { failed: true }))
+  await ai.schedule._fire(task.id)
+  assert.ok(ai.schedule.get(task.id).next_run_at > Date.now())
+  await ai.schedule._fire(task.id)
+  assert.equal(ai.schedule.get(task.id).next_run_at, null)
+  await ai.schedule._fire(task.id)
+  assert.equal(attempts, 2)
+  ai.schedule.remove(task.id)
+})
+
+test("一次性任务发送失败后重试成功并静默，按投递成功结算", async t => {
+  const task = ai.schedule.create({ self_id: "9", user_id: "20", prompt: "发送文件", at })
+  let attempts = 0
+  const prepare = Bot.prepareEvent
+  t.mock.method(Bot, "prepareEvent", e => {
+    prepare(e)
+    e.reply = async () => ++attempts > 1
+  })
+  const responses = [sendFile(), sendFile(), { content: "[NO_REPLY]" }]
+  t.mock.method(ai.provider, "chat", async () => responses.shift())
+  await ai.schedule._fire(task.id)
+  assert.equal(attempts, 2)
+  assert.equal(ai.schedule.get(task.id), null)
+})
+
+test("同批发送有一项成功或平台回执超时，都不能重跑一次性任务", async t => {
+  const prepare = Bot.prepareEvent
+  const results = [false, true, { error: [new Error("请求超时")] }]
+  t.mock.method(Bot, "prepareEvent", e => {
+    prepare(e)
+    e.reply = async () => results.shift()
+  })
+  t.mock.method(ai.provider, "chat", async messages => {
+    if (messages.at(-1).role !== "user") return { failed: true }
+    const batch = sendFile()
+    if (results.length === 3) batch.tool_calls.push({ ...batch.tool_calls[0], id: "second" })
+    return batch
+  })
+  for (const user_id of ["18", "19"]) {
+    const task = ai.schedule.create({ self_id: "9", user_id, prompt: "发送报表", at })
+    await ai.schedule._fire(task.id)
+    assert.equal(ai.schedule.get(task.id).next_run_at, null)
+    ai.schedule.remove(task.id)
+  }
+  assert.deepEqual(results, [])
+})
+
+test("只读工具后模型失败可重试，周期任务直接发送后静默也正常结算", async t => {
+  const owner = { self_id: "9", user_id: "16" }
+  const task = ai.schedule.create({ ...owner, prompt: "查看提醒", at })
+  const cron = ai.schedule.create({ ...owner, prompt: "每天发文件", cron: "30 9 * * *" })
+  const responses = [call("schedule_task", { action: "list" }), { failed: true }, sendFile(), { content: "[NO_REPLY]" }]
+  t.mock.method(ai.provider, "chat", async () => responses.shift())
+  await ai.schedule._fire(task.id)
+  assert.ok(ai.schedule.get(task.id).next_run_at > Date.now())
+  assert.equal(ai.schedule.get(task.id).reply_json, null)
+  await ai.schedule._fire(cron.id)
+  assert.ok(ai.schedule.get(cron.id).last_run_at)
+  assert.ok(ai.schedule.get(cron.id).next_run_at)
+  assert.equal(ai.schedule.get(cron.id).reply_json, null)
+  assert.equal(responses.length, 0)
+  for (const row of ai.schedule.list(owner)) ai.schedule.remove(row.id)
+})
+
+test("同步子代理只读时允许重试，写入前已持久化防重状态", async t => {
+  const owner = { self_id: "9", user_id: "17" }
+  const original = cfg.aigc
+  cfg.aigc = { ...original, subagents: [{ name: "helper", prompt: "管理提醒", tools: ["schedule_task"] }] }
+  t.after(() => {
+    cfg.aigc = original
+  })
+  const task = ai.schedule.create({ ...owner, prompt: "检查并创建提醒", at })
+  const create = ai.schedule.create.bind(ai.schedule)
+  let protectedBeforeCreate = false
+  t.mock.method(ai.schedule, "create", params => {
+    protectedBeforeCreate = ai.schedule.get(task.id).next_run_at === null
+    return create(params)
+  })
+  let action = "list"
+  t.mock.method(ai.provider, "chat", async (messages, { channel }) => {
+    const user = messages.at(-1).role === "user"
+    if (channel === "subagent") return user ? call("schedule_task", { action, prompt: "子任务", at }) : { content: "已处理" }
+    return user ? call("subagent", { name: "helper", task: "管理提醒" }) : { failed: true }
+  })
+  await ai.schedule._fire(task.id)
+  assert.ok(ai.schedule.get(task.id).next_run_at > Date.now())
+  action = "create"
+  await ai.schedule._fire(task.id)
+  assert.equal(protectedBeforeCreate, true)
+  assert.equal(ai.schedule.get(task.id).next_run_at, null)
+  assert.equal(ai.schedule.list(owner).length, 2)
+  for (const row of ai.schedule.list(owner)) ai.schedule.remove(row.id)
 })
 
 test("清除个人和全部记忆保留后台任务，结束对话按会话范围清理", { timeout: 5000 }, async t => {
