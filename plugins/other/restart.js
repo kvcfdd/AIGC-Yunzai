@@ -1,9 +1,9 @@
 import cfg from "../../lib/config/config.js"
-import { spawn } from "child_process"
-import PluginsLoader from "../../lib/plugins/loader.js"
+import { power } from "../../lib/plugins/power.js"
 
-const temp = {}
-class Start extends plugin {
+export class Start extends plugin {
+  allowWhenStopped = true
+
   constructor(e) {
     super({
       name: "开机",
@@ -20,11 +20,9 @@ class Start extends plugin {
   }
 
   async start() {
-    if (!this.e.isMaster || !temp.priority) return false
-    PluginsLoader.priority = temp.priority
-    delete temp.priority
-    temp.start_time = Date.now()
-    return this.reply(`开机成功，距离上次关机${Bot.getTimeDiff(temp.stop_time)}`)
+    const time = power.stoppedAt
+    if (!this.e.isMaster || !power.start()) return false
+    return this.reply(`开机成功，距离上次关机${Bot.getTimeDiff(time)}`)
   }
 }
 
@@ -55,7 +53,6 @@ export class Restart extends plugin {
     })
     if (e) this.e = e
   }
-  key = "Yz:restart"
 
   init() {
     Bot.once("online", this.restartMsg.bind(this))
@@ -90,9 +87,9 @@ export class Restart extends plugin {
   }
 
   async restartMsg() {
-    let restart = await redis.get(this.key)
+    let restart = await redis.get(power.restartKey)
     if (!restart) return
-    await redis.del(this.key)
+    await redis.del(power.restartKey)
     restart = JSON.parse(restart)
     if (restart.isStop) return this.stop(restart.time)
 
@@ -105,40 +102,27 @@ export class Restart extends plugin {
   }
 
   async set(isExit) {
-    if (temp.priority)
-      return redis.set(
-        this.key,
-        JSON.stringify({
-          isStop: true,
-          time: temp.stop_time,
-        }),
-      )
+    if (power.stoppedAt) return power.saveRestart()
     await this.reply(`开始${isExit ? "停止" : "重启"}，本次运行时长${Bot.getTimeDiff()}`)
-    return redis.set(
-      this.key,
-      JSON.stringify({
-        isExit,
-        group_id: this.e.group_id,
-        user_id: this.e.user_id,
-        bot_id: this.e.self_id,
-        time: Date.now(),
-      }),
-    )
+    return power.saveRestart({ isExit, group_id: this.e.group_id, user_id: this.e.user_id, bot_id: this.e.self_id, time: Date.now() })
   }
 
   async restart() {
-    await this.set()
-    const ret = await Bot.restart()
-    await this.reply(`重启错误\n${Bot.String(ret)}}`)
+    if (power.restarting) return false
+    power.restarting = true
+    try {
+      await this.set()
+      const ret = await Bot.restart()
+      await this.reply(`重启错误\n${Bot.String(ret)}`)
+    } finally {
+      power.restarting = false
+    }
   }
 
   async stop(time) {
-    if (temp.priority) return false
-    temp.priority = PluginsLoader.priority
-    PluginsLoader.priority = [{ plugin: new Start(), class: Start }]
-    if (typeof time === "number") return (temp.stop_time = time)
-    temp.stop_time = Date.now()
-    return this.reply(`关机成功，本次运行时长${Bot.getTimeDiff(temp.start_time)}`)
+    if (typeof time === "number") return power.stop(time)
+    if (!power.stop()) return false
+    return this.reply(`关机成功，本次运行时长${Bot.getTimeDiff(power.startedAt)}`)
   }
 
   async exit() {

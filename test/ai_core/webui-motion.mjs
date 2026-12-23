@@ -32,6 +32,18 @@ try {
       console.error(e)
     })
     const click = selector => page.locator(selector).first().click()
+    const checkThemeSweep = async (theme, layer, direction) => {
+      const sweep = await page.evaluate(async () => {
+        document.querySelector("[data-theme-toggle]").click()
+        const transition = document.activeViewTransition
+        await transition.ready
+        const wave = document.getAnimations().find(animation => animation.animationName === "theme-reveal")
+        const result = [document.documentElement.dataset.theme, wave.effect.pseudoElement, wave.effect.getTiming().direction]
+        await transition.finished
+        return result
+      })
+      assert.deepEqual(sweep, [theme, `::view-transition-${layer}(root)`, direction])
+    }
     const assertThemeButton = async () => {
       const button = page.locator("[data-theme-toggle]")
       assert.equal(await button.count(), 1)
@@ -76,7 +88,17 @@ try {
     await settle()
     assert.ok(await page.evaluate(() => ["dash-enter", "dash-grow", "dash-draw"].every(name => window.motion.includes(name))))
     if (process.env.MOTION_PREVIEW) await page.screenshot({ path: "temp/motion-home.png" })
+    assert.equal(await page.locator(".dashboard [data-power]").count(), 0)
+    await click("#sidebar-foot #power-toggle")
+    assert.equal(await page.locator("#power-menu button:visible").count(), 3)
+    assert.ok(await page.isDisabled('[data-power="start"]'))
+    await page.keyboard.press("ArrowDown")
+    assert.equal(await page.locator(":focus").getAttribute("data-power"), "restart")
+    await page.keyboard.press("Escape")
+    assert.ok(await page.locator("#power-toggle:focus[aria-expanded=false]").isVisible())
+    await click("#power-toggle")
     await click("#dash-refresh")
+    assert.ok(await page.isHidden("#power-menu"))
     await wait(".dash-update")
     await click('[data-dash-days="30"]')
     await wait('#dash-results[aria-busy="false"]')
@@ -131,6 +153,8 @@ try {
     await page.waitForFunction(() => !document.activeViewTransition)
     assert.equal(await page.locator("html").getAttribute("data-theme"), "dark")
     await settle()
+    await checkThemeSweep("light", "old", "reverse")
+    await checkThemeSweep("dark", "new", "normal")
     const held = Promise.withResolvers()
     await page.route(
       "**/api/config?name=core%3Agroup",
@@ -177,6 +201,8 @@ try {
     await page.keyboard.press("Escape")
     await settle()
     assert.ok(await page.locator('button[data-category="智能体"][aria-pressed=true]').isVisible())
+    await checkThemeSweep("light", "old", "reverse")
+    await checkThemeSweep("dark", "new", "normal")
     await page.emulateMedia({ reducedMotion: "reduce" })
     await assertThemeButton()
     await click("[data-theme-toggle]")
@@ -202,6 +228,20 @@ try {
     await assertThemeButton()
     assert.ok(await page.locator("#config-title").evaluate(node => node.scrollWidth <= node.clientWidth))
     if (process.env.MOTION_PREVIEW) await page.screenshot({ path: "temp/motion-dirty.png" })
+    await page.setViewportSize({ width: 812, height: 375 })
+    await click("#sidebar-toggle")
+    await click("#power-toggle")
+    const menu = await page.locator("#power-menu").boundingBox()
+    const toggle = await page.locator("#power-toggle").boundingBox()
+    assert.ok(menu.y >= 0 && menu.y + menu.height < toggle.y && toggle.y + toggle.height <= 375)
+    await page.keyboard.press("Escape")
+    assert.ok(await page.isHidden("#power-menu"))
+    assert.ok(await page.isVisible("#sidebar-close"))
+    await click("#power-toggle")
+    await click('[data-power="stop"]')
+    await click('[data-dialog="cancel"]')
+    assert.ok(await page.isHidden("#power-menu"))
+    assert.equal(await page.inputValue('[data-field="max_tool_rounds"] input'), "32")
     assert.deepEqual(errors, [])
     await page.close()
     console.log("WebUI motion OK")

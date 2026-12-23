@@ -1,6 +1,9 @@
 import { randomBytes } from "node:crypto"
+import { hideLoginKey } from "../../lib/webui/logs.js"
 
 export default class WebUILogin extends plugin {
+  allowWhenStopped = true
+
   constructor() {
     super({
       name: "配置控制台登录",
@@ -20,8 +23,10 @@ export default class WebUILogin extends plugin {
     if (old) await globalThis.redis.del(`webui:login:${old}`)
 
     const key = randomBytes(16).toString("base64url")
-    await globalThis.redis.set(`webui:login:${key}`, "1", { EX: 600 })
-    await globalThis.redis.set(currentKey, key, { EX: 600 })
+    const ttl = 600
+    hideLoginKey(key, ttl)
+    await globalThis.redis.set(`webui:login:${key}`, "1", { EX: ttl })
+    await globalThis.redis.set(currentKey, key, { EX: ttl })
 
     if (this.e.isPrivate) return this.reply(key)
     try {

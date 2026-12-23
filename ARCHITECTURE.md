@@ -107,6 +107,7 @@ QQ / OneBot / QQBot / GSUID / stdin
 
 - `Bot.exit()` 先关闭存储客户端；内部启动直接 `process.exit(code)`，外部启动以退出码 255 通知守护进程停止，PM2 模式通过 `pnpm stop` 停止。
 - `Bot.restart()` 先关闭存储客户端；非 Windows 优先 `process.execve` 原地替换；不走原地替换时，内部启动拉起子进程，PM2 模式调用 `pnpm run restart`，外部启动退出后由守护进程拉起。
+- `lib/plugins/power.js` 统一管理聊天命令、定时任务与 WebUI 的开关机状态。关机时插件加载器只向标记 `allowWhenStopped` 的开机和控制台登录插件分发事件，主人仍能发送 `#开机` 或 `#登录`。进程、适配器、WebUI 和定时任务继续运行。关机期间重启会通过 `Yz:restart` 保存关机时间，进程上线后恢复关机状态。
 - `/exit` HTTP 端点只接受本机请求。
 
 ## 4. 消息接入与事件总线
@@ -264,6 +265,8 @@ QQ / OneBot / QQBot / GSUID / stdin
 WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并兼容 `/aigc_yunzai`：
 
 - 主人发送 `#登录` 获取一次性密钥，通过 `/yunzai/api/login` 换取会话 Cookie；除登录与状态探测接口外，管理 API 需要会话。
+- 侧栏左下角的电源菜单通过 `/yunzai/api/power` 查询和控制机器人，提供开机、重启和关机。重启请求先返回受理结果，再调用 `Bot.restart()`。页面自动重连并核对进程启动时间。
+- 实时日志页通过 `/yunzai/api/logs` 订阅 SSE。`lib/webui/logs.js` 接收 log4js 实际输出的日志，去掉终端颜色并遮盖常见凭据，在进程内保留最近 500 条。发送前复查会话，断线后按进程和序号补发缓存。浏览器可多选日志等级、搜索、暂停显示或清屏，筛选只影响页面。普通日志的输出等级由 `bot.log_level` 控制。
 - 配置页同时管理核心配置与发现的 YAML 配置：核心配置在 `core-configs.js` 中定义字段、选项与校验信息，展示值读取用户与默认配置的浅合并结果，用户缺失的顶层配置沿用默认值；保存补丁时用户配置已有项直接更新，缺失的层级按默认配置补入对应位置；支持 schema 字段编辑、默认补全与原始 YAML 编辑；`config/*.yaml`、插件目录的 `config.yaml` 与 `config/**.yaml`、`data/*/config/**.yaml` 以通用字段或原文方式管理。
 - 标准表单由 `lib/webui/public/app.js` 生成，`config-navigator.js` 管理 AIGC 分类、字段搜索和修改核对。搜索只索引标题、键名和说明，筛选沿用同一份表单与未保存的编辑。未列入分类的新字段仍在“全部”中显示。
 - 配置写入使用原子替换，并让核心配置缓存与配置发现失效，下一次读取重新加载。
