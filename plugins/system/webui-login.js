@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto"
-import { hideLoginKey } from "../../lib/webui/logs.js"
 
 export default class WebUILogin extends plugin {
   allowWhenStopped = true
@@ -24,7 +23,6 @@ export default class WebUILogin extends plugin {
 
     const key = randomBytes(16).toString("base64url")
     const ttl = 600
-    hideLoginKey(key, ttl)
     await globalThis.redis.set(`webui:login:${key}`, "1", { EX: ttl })
     await globalThis.redis.set(currentKey, key, { EX: ttl })
 

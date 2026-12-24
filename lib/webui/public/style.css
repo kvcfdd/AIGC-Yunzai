@@ -3372,7 +3372,7 @@ font-size:13px;color:var(--text);font-weight:600;
 }
 
 /* 横屏和矮窗口下让导航整体滚动，电源和退出始终在底部。 */
-@media (max-height: 560px) {
+@media (max-height: 660px) {
   .sidebar {
     gap: 10px;
     padding-bottom: 0;
@@ -3466,15 +3466,6 @@ font-size:13px;color:var(--text);font-weight:600;
   transition: opacity 150ms ease, transform 0s linear 150ms;
 }
 
-.home-nav:has(#logs-nav.active) {
-  --nav-index: 1;
-}
-.home-nav:has(#kb-nav.active) {
-  --nav-index: 2;
-}
-.home-nav:has(#memory-nav.active) {
-  --nav-index: 3;
-}
 .home-nav:has(.active)::before {
   opacity: 1;
   transition: transform 290ms var(--ease-glide), opacity 160ms ease;

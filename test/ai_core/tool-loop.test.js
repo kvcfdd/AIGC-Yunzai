@@ -239,12 +239,12 @@ test("runToolLoop: 工具执行中追加的用户消息保持工具之后的真�
     r.localPending.map(m => m.role),
     ["user", "assistant", "tool", "user", "user", "assistant"],
   )
-  assert.equal(r.localPending[2][STATUS_BAR], undefined, "前台工具结果不带轮次状态栏")
+  assert.match(second[toolIndex][STATUS_BAR], /剩余轮次: 2/)
   assert.equal(r.localPending[3].content, "追加一")
   assert.equal(r.localPending[4].content, "追加二")
 })
 
-test("runToolLoop: 前台工具结果不带轮次状态栏", async () => {
+test("runToolLoop: 前台剩余 10 轮时只在同批最后一个工具结果上提示", async () => {
   let calls = 0
   const provider = {
     async chat() {
@@ -261,27 +261,29 @@ test("runToolLoop: 前台工具结果不带轮次状态栏", async () => {
     },
   }
   const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
-  const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools) })
+  const r = await runToolLoop({ ...base, maxRounds: 11, provider, tools, toolServices: services(provider, tools) })
   const toolMessages = r.localPending.filter(m => m.role === "tool")
 
   assert.equal(toolMessages.length, 2)
   assert.equal(toolMessages[0][STATUS_BAR], undefined)
-  assert.equal(toolMessages[1][STATUS_BAR], undefined)
+  assert.match(toolMessages[1][STATUS_BAR], /1\/11.*剩余轮次: 10/)
 })
 
-test("runToolLoop: 子代理工具结果带轮次状态栏", async () => {
-  let calls = 0
+test("runToolLoop: 子代理从剩余 5 轮开始提示，后续请求保留此前的工具后缀", async () => {
+  const requests = []
   const provider = {
-    async chat() {
-      calls++
-      if (calls === 1) return { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] }
+    async chat(messages) {
+      requests.push(messages.filter(m => m.role === "tool").map(m => m[STATUS_BAR]))
+      if (requests.length <= 11) return { tool_calls: [{ id: "c" + requests.length, function: { name: "f", arguments: "{}" } }] }
       return { content: "done" }
     },
   }
   const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
-  const r = await runToolLoop({ ...base, channel: "subagent", maxRounds: 15, provider, tools, toolServices: services(provider, tools) })
-  const toolMessage = r.localPending.find(m => m.role === "tool")
-  assert.match(toolMessage[STATUS_BAR], /1\/15.*剩余轮次: 14/)
+  await runToolLoop({ ...base, channel: "subagent", maxRounds: 15, provider, tools, toolServices: services(provider, tools) })
+  assert.ok(requests[9].every(status => status === undefined))
+  assert.match(requests[10].at(-1), /10\/15.*剩余轮次: 5/)
+  assert.deepEqual(requests[11].slice(0, -1), requests[10])
+  assert.match(requests[11].at(-1), /11\/15.*剩余轮次: 4/)
 })
 
 test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容", async () => {
@@ -297,29 +299,30 @@ test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容"
   const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools), maxRounds: 2 })
   const toolMessages = r.localPending.filter(m => m.role === "tool")
   assert.equal(toolMessages.length, 2)
-  assert.equal(toolMessages[0][STATUS_BAR], undefined)
+  assert.match(toolMessages[0][STATUS_BAR], /剩余轮次: 1/)
   assert.match(toolMessages[1][STATUS_BAR], /你已达到最大思考轮次/)
   assert.doesNotMatch(toolMessages[1].content, /你已达到最大/)
+  assert.doesNotMatch(JSON.stringify(toolMessages), /status_bar|剩余轮次/)
 })
 
 test("toolRoundStatusBar: 次数显示规则与末轮提示", () => {
-  assert.equal(toolRoundStatusBar("main", 0, 30), "")
-  assert.equal(toolRoundStatusBar("ambient", 0, 30), "")
-  assert.match(toolRoundStatusBar("main", 29, 30), /你已达到最大思考轮次 \(30轮\)/)
-  assert.match(toolRoundStatusBar("main", 29, 30), /回复用户/)
-  assert.doesNotMatch(toolRoundStatusBar("main", 29, 30), /思考轮次:/)
-  assert.match(toolRoundStatusBar("subagent", 0, 15), /1\/15.*剩余轮次: 14/)
-  assert.doesNotMatch(toolRoundStatusBar("subagent", 0, 15), /你已达到/)
-  assert.match(toolRoundStatusBar("subagent", 14, 15), /15\/15[\s\S]*你已达到最大思考轮次/)
-  assert.match(toolRoundStatusBar("subagent", 14, 15), /给出最终结果/)
-  assert.equal(toolRoundStatusBar("worker", 0, 50), "", "配置 50 轮不显示次数")
-  assert.match(toolRoundStatusBar("worker", 49, 50), /你已达到最大思考轮次 \(50轮\)/)
-  assert.match(toolRoundStatusBar("worker", 49, 50), /输出最终任务简报/)
-  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 50), /思考轮次:/)
-  assert.equal(toolRoundStatusBar("worker", 48, 60), "", "第 49 轮之前不显示次数")
-  assert.match(toolRoundStatusBar("worker", 49, 60), /50\/60.*剩余轮次: 10/, "第 50 轮开始显示次数")
-  assert.doesNotMatch(toolRoundStatusBar("worker", 49, 60), /你已达到/)
-  assert.match(toolRoundStatusBar("worker", 59, 60), /60\/60[\s\S]*你已达到最大思考轮次/)
+  for (const [channel, max, threshold, action] of [
+    ["main", 30, 10, /回复用户/],
+    ["ambient", 30, 10, /回复用户/],
+    ["worker", 50, 10, /输出最终任务简报/],
+    ["worker", 100, 10, /输出最终任务简报/],
+    ["subagent", 15, 5, /给出最终结果/],
+  ]) {
+    const status = remaining => toolRoundStatusBar(channel, max - remaining - 1, max)
+    assert.equal(status(threshold + 1), "")
+    for (let remaining = threshold; remaining > 0; remaining--) {
+      const bar = status(remaining)
+      assert.ok(bar.includes(`${max - remaining}/${max}，剩余轮次: ${remaining}`))
+      assert.doesNotMatch(bar, /你已达到/)
+    }
+    assert.match(status(0), /剩余轮次: 0[\s\S]*你已达到最大思考轮次/)
+    assert.match(status(0), action)
+  }
 })
 
 test("context window: 归档提示只在挂载 memory_search 时引导检索", async () => {
@@ -513,7 +516,7 @@ test("runToolLoop: 工具调用后回复", async () => {
   assert.equal(r.localPending[2].role, "tool")
   assert.equal(r.localPending[2].content, "tool-ok")
   assert.equal(r.localPending[2].time, undefined, "tool 不写时间")
-  assert.equal(r.localPending[2][STATUS_BAR], undefined, "前台最后一个工具结果也不带状态栏")
+  assert.match(r.localPending[2][STATUS_BAR], /剩余轮次: 2/)
   assert.equal(r.localPending[3].content, "done")
 })
 

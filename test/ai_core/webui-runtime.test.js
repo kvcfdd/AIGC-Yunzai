@@ -43,6 +43,20 @@ test("控制台的开关机和日志接口仅允许登录会话，拒绝表单�
   assert.equal(power.state, "running")
 })
 
+test("任务和智能体页面要求登录，写操作只接受 JSON，旧版本返回冲突", async t => {
+  const { request } = await setup(t)
+  Bot.aigc = { config: { aigc: { models: [{ name: "示例", model: "demo", api_keys: ["secret"] }], embeddings: { enable: false, model_config: "示例" } } }, schedule: { list: () => [], get: () => null } }
+  for (const path of ["/tasks", "/schedules", "/sessions", "/models", "/skills", "/mcp", "/config/history"]) assert.equal((await request(path, { headers: { cookie: "" } })).status, 401)
+  for (const path of ["/tasks/id", "/schedules/1", "/sessions", "/models", "/skills", "/mcp"]) assert.equal((await request(path, { method: "POST", body: new URLSearchParams({ action: "delete" }) })).status, 400)
+  const res = await (await request("/models")).json()
+  assert.equal(res.tasks[0].special, "")
+  assert.doesNotMatch(JSON.stringify(res), /secret/)
+  assert.deepEqual((await (await request("/schedules")).json()).tasks, [])
+  const change = await request("/schedules/1", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "delete" }) })
+  assert.equal(change.status, 409)
+  assert.equal((await change.json()).ok, false)
+})
+
 test("关机保留主人开机和控制台登录，聊天命令与 WebUI 共享状态", async t => {
   const { request, action } = await setup(t)
   const replies = []
@@ -111,11 +125,12 @@ test("重启失败后释放操作锁并清除本次恢复标记", async t => {
   assert.ok(!redis.has(power.restartKey))
 })
 
-test("实时日志限制缓存、去色脱敏、增量补发，登出后关闭已有连接", async t => {
+test("实时日志去色后保留上游文本，限制缓存、增量补发，登出后关闭已有连接", async t => {
   const { request } = await setup(t)
   const write = (text, levelStr = "INFO") => appendLog({ startTime: new Date(), level: { levelStr }, data: [text] })
   for (let i = 0; i < 500; i++) write(String(i))
-  write("\x1b[31m错误\x1b[0m\nAuthorization: Bearer secret", "ERROR")
+  const detail = "Authorization: Bearer test-only\napi_key=demo***1234 token: 42 请求结束"
+  write(`\x1b[31m错误\x1b[0m\n${detail}`, "ERROR")
   const stream = async headers => {
     const res = await request("/logs", { headers })
     assert.match(res.headers.get("content-type"), /text\/event-stream/)
@@ -141,7 +156,7 @@ test("实时日志限制缓存、去色脱敏、增量补发，登出后关闭�
   assert.equal(history.data.length, 500)
   assert.equal(history.data[0].message, "1")
   assert.equal(history.data.at(-1).level, "ERROR")
-  assert.equal(history.data.at(-1).message, "错误\nAuthorization: ***")
+  assert.equal(history.data.at(-1).message, `错误\n${detail}`)
   await first.close()
   write("断线期间")
   const second = await stream({ "Last-Event-ID": history.id })
@@ -152,7 +167,9 @@ test("实时日志限制缓存、去色脱敏、增量补发，登出后关闭�
   const login = new Login()
   login.e = { user_id: "test", isMaster: true, isPrivate: true, reply: key => write(`发送好友消息：${key}`) }
   await login.login()
-  assert.equal((await second.next()).data[0].message, "发送好友消息：***")
+  const key = redis.get("webui:login:current:test")
+  assert.ok(key)
+  assert.equal((await second.next()).data[0].message, `发送好友消息：${key}`)
   await request("/logout", { method: "POST" })
   write("注销后的消息")
   assert.ok((await second.next()).expired)

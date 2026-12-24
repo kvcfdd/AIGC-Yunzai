@@ -1,4 +1,5 @@
-import { RUNTIME_CONTEXT } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { userTextBlocks } from "../../lib/ai_core/llm/provider-utils.js"
 import test from "node:test"
 import assert from "node:assert/strict"
 import tools from "../../lib/ai_core/tools/tool-registry.js"
@@ -91,8 +92,8 @@ test("subagent: 按各自窗口压缩工具结果，保留任务，不读写调�
   assert.deepEqual(accesses, [])
 })
 
-test("subagent: 连续压缩合并旧摘要，轮次提示只保留当前进度", async () => {
-  const config = makeConfig([{ ...agent, context_window_k: 1 }])
+test("subagent: 连续压缩合并旧摘要，后续工具轮保留摘要的轮次后缀", async () => {
+  const config = makeConfig([{ ...agent, max_turns: 10, context_window_k: 1 }])
   const summaries = []
   const requests = []
   const llm = {
@@ -101,18 +102,27 @@ test("subagent: 连续压缩合并旧摘要，轮次提示只保留当前进度"
         summaries.push(messages.at(-1).content)
         return { content: "进展" + summaries.length }
       }
-      requests.push(messages)
-      if (requests.length > 2) return { content: "完成" }
-      return { tool_calls: [{ id: "call" + requests.length, function: { name: "read", arguments: "{}" } }], usage: { total_tokens: 1100 } }
+      requests.push(messages.map(m => ({ ...m })))
+      if (requests.length > 7) return { content: "完成" }
+      return { tool_calls: [{ id: "call" + requests.length, function: { name: "read", arguments: "{}" } }], usage: { total_tokens: requests.length <= 6 ? 1100 : 100 } }
     },
   }
   await tools.tools.get("subagent").execute({ name: "scout", task: "多步查询" }, { config, llm, tools: fakeTools, event: { self_id: "9", user_id: "1" } })
-  assert.match(summaries[1], /进展1/)
-  assert.equal(requests[2].length, 3)
-  assert.match(requests[2].at(-1).content, /进展2/)
-  assert.match(requests[1].at(-1)[RUNTIME_CONTEXT], /1\/15/)
-  assert.match(requests[2].at(-1)[RUNTIME_CONTEXT], /2\/15/)
-  assert.doesNotMatch(requests[2].at(-1)[RUNTIME_CONTEXT], /1\/15/)
+  assert.equal(summaries.length, 6)
+  assert.match(summaries[5], /进展5/)
+  assert.doesNotMatch(summaries[5], /status_bar/)
+  assert.equal(requests[4].at(-1)[STATUS_BAR], undefined)
+  assert.match(requests[5].at(-1)[STATUS_BAR], /5\/10.*剩余轮次: 5/)
+  const summary = requests[6].at(-1)
+  assert.equal(requests[6].length, 3)
+  assert.match(summary.content, /进展6/)
+  assert.match(summary[STATUS_BAR], /6\/10.*剩余轮次: 4/)
+  assert.deepEqual(
+    userTextBlocks(summary).map(block => block.text),
+    [summary[RUNTIME_CONTEXT], summary.content, summary[STATUS_BAR]],
+  )
+  assert.deepEqual(requests[7].slice(0, 3), requests[6])
+  assert.match(requests[7].at(-1)[STATUS_BAR], /7\/10.*剩余轮次: 3/)
 })
 
 test("subagent: 使用自己的模型配置，留空回退全局", async () => {

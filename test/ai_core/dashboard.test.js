@@ -68,6 +68,8 @@ test("dashboard: 按 bot 汇总消息与 Token", async () => {
   assert.equal(data.tokens.totals.input, 160)
   assert.equal(data.tokens.totals.output, 35)
   assert.equal(data.tokens.totals.cacheHit, 50)
+  assert.deepEqual(data.tokens.users, [{ id: "200", total: 195 }])
+  assert.deepEqual(data.tokens.groups, [{ id: "300", total: 195 }])
   assert.equal(data.tokens.totals.total, 195)
   assert.deepEqual(
     data.tokens.channels.map(item => item.channel),

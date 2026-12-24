@@ -57,6 +57,13 @@ const check = (condition, message) => {
 const { default: browser } = await import("../../lib/renderer/browser.js")
 const aigcFile = path.join(dir, "config/config/aigc.yaml")
 const read = () => fs.readFileSync(aigcFile, "utf8")
+// 默认子代理列表为空，准备两条测试记录来检查搜索展开与单项撤销。
+const fixture = YAML.parseDocument(read())
+fixture.set("subagents", [
+  { name: "one", prompt: "第一条", context_window_k: 700 },
+  { name: "two", prompt: "第二条", context_window_k: 350 },
+])
+fs.writeFileSync(aigcFile, String(fixture))
 
 async function checkEditor(page) {
   const errors = []
@@ -172,6 +179,12 @@ async function checkEditor(page) {
   await page.fill("#raw-editor", raw.replace(/keywords:.*$/m, "keywords: [UI-Bot]"))
   await save()
   check(read().includes("keywords: [UI-Bot]"), "原始 YAML 可保存")
+  await page.click("#config-history")
+  await page.waitForSelector(".version-diff .added")
+  await page.click(".config-history .primary")
+  check((await page.inputValue("#raw-editor")) === raw && read().includes("keywords: [UI-Bot]"), "历史版本只载入草稿")
+  await save()
+  check(read() === raw, "主动保存后恢复历史版本")
   check(!errors.length, errors.length ? errors.join("\n") : "页面运行无异常")
 }
 

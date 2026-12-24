@@ -8,6 +8,7 @@
     <meta name="theme-color" content="#f3f6f6" />
     <title>Yunzai 控制台</title>
     <link rel="stylesheet" href="/yunzai/style.css" />
+    <link rel="stylesheet" href="/yunzai/console.css" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="/yunzai/mark.svg?v=2" />
   </head>
   <body>
@@ -35,6 +36,14 @@
           <button id="home-nav" class="home-link active" type="button" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="10" rx="1.5"/><rect x="14" y="3" width="7" height="6" rx="1.5"/><rect x="3" y="17" width="7" height="4" rx="1.5"/><rect x="14" y="13" width="7" height="8" rx="1.5"/></svg>
             <span>运行概览</span>
+          </button>
+          <button id="tasks-nav" class="home-link" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M3 5l1.5 1.5L7 3.8M3 11l1.5 1.5L7 9.8M4 18h1"/></svg>
+            <span>任务中心</span>
+          </button>
+          <button id="agent-nav" class="home-link" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M10 3h4M9 12v2m6-2v2M2 13h2m16 0h2"/></svg>
+            <span>智能体管理</span>
           </button>
           <button id="logs-nav" class="home-link" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -93,6 +102,9 @@
                   <rect x="9" y="9" width="11" height="11" rx="2.5"></rect>
                   <path d="M6.5 15H5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h8.5A1.5 1.5 0 0 1 15 5v1.5"></path>
                 </svg>
+              </button>
+              <button id="config-history" class="path-copy" type="button" aria-label="配置历史" title="配置历史" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
               </button>
             </div>
             <p id="config-description" class="toolbar-desc" hidden></p>

@@ -25,7 +25,7 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(dir, "config/config/sample.yaml"), YAML.stringify({ section: { alpha: 9 } }))
 
 process.chdir(dir)
-const { getConfig, saveConfig } = await import(pathToFileURL(path.join(repo, "lib/webui/store.js")).href)
+const { getConfig, saveConfig, configHistory, getRaw, saveRaw } = await import(pathToFileURL(path.join(repo, "lib/webui/store.js")).href)
 
 test.after(() => {
   process.chdir(originalCwd)
@@ -48,4 +48,26 @@ test("webui config: 修改宿主配置时更新已有项并按层级补齐默认
 
   const user = YAML.parse(fs.readFileSync(path.join(dir, "config/config/sample.yaml"), "utf8"))
   assert.deepEqual(user, { section: { alpha: 10, nested: { x: 1, y: 3 }, list: ["a"] } })
+})
+
+test("配置历史保留写入前的原文，版本冲突和语法错误不产生记录", async () => {
+  const name = "core:sample"
+  const before = getRaw(name)
+  const first = configHistory(name)
+  assert.equal(YAML.parse(first.content).section.alpha, 9)
+  assert.equal(first.current.revision, before.revision)
+  const result = await saveRaw(name, "top: change", before.revision)
+  await assert.rejects(saveRaw(name, first.content, before.revision), { status: 409 })
+  await assert.rejects(saveConfig(name, { top: "other" }, [], before.revision), { status: 409 })
+  await assert.rejects(saveRaw(name, "[", result.revision), { status: 400 })
+  const history = configHistory(name)
+  assert.equal(history.versions.length, 2)
+  assert.equal(history.content, before.content)
+  assert.equal(configHistory(name, first.versions[0].id).content, first.content)
+  assert.throws(() => configHistory("core:bot", first.versions[0].id), { status: 404 })
+  await saveRaw(name, history.content, result.revision)
+  assert.equal(getRaw(name).content, before.content)
+  for (let i = 0; i < 21; i++) await saveRaw(name, "top: " + i)
+  assert.equal(configHistory(name).versions.length, 20)
+  assert.throws(() => configHistory(name, first.versions[0].id), { status: 404 })
 })
