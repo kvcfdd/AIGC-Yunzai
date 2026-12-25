@@ -45,11 +45,11 @@ AI Agent 作为宿主子系统运行，与插件系统并列，可通过 `#开�
 
 ### 常用指令
 
-| 指令 | 说明 |
-| --- | --- |
-| `#开启aigc` / `#关闭aigc` | 开关 AI 对话 |
-| `#结束对话` / `#结束全部对话` | 清空当前或全部会话上下文 |
-| `#我的记忆` / `#群记忆` | 查看个人或群记忆 |
+| 指令                          | 说明                                     |
+| ----------------------------- | ---------------------------------------- |
+| `#开启aigc` / `#关闭aigc`     | 开关 AI 对话                             |
+| `#结束对话` / `#结束全部对话` | 清空当前或全部会话上下文                 |
+| `#我的记忆` / `#群记忆`       | 查看个人或群记忆                         |
 | `#删除记忆` / `#清除全部记忆` | 清理个人或全部长期记忆，带全部需主人权限 |
 
 默认配置见 `config/default_config/aigc.yaml`，完整实现与数据流见 `ARCHITECTURE.md`。
@@ -92,17 +92,17 @@ AI Agent 作为宿主子系统运行，与插件系统并列，可通过 `#开�
 
 AIGC-Yunzai 以 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 为基础，主要增加 AI Agent、WebUI 与 SQLite 统一存储，并调整了渲染、协议适配与部分宿主插件。
 
-| 方面 | 详情 |
-| --- | --- | --- |
-| 定位 | 在 Yunzai 基础上内置 AI Agent 运行时 |
-| AI 能力 | 对话、工具调用、记忆、知识库、技能、MCP、多模态、TTS、子代理与后台任务 |
-| 存储 | 以 SQLite 实现 Redis 兼容层，无需外部 Redis；对话、记忆与任务数据统一落库 |
-| 管理面板 | 与主服务共用 Express 的 WebUI，挂载 `/yunzai` |
-| 渲染 | Playwright 浏览器单例与并发队列，可选独立 HTTP 渲染服务 |
-| 协议适配 | 内置 OneBotv11、QQBot、GSUIDClient 与 stdin |
+| 方面     | 详情                                                                                     |
+| -------- | ---------------------------------------------------------------------------------------- |
+| 定位     | 在 Yunzai 基础上内置 AI Agent 运行时                                                     |
+| AI 能力  | 对话、工具调用、记忆、知识库、技能、MCP、多模态、TTS、子代理与后台任务                   |
+| 存储     | 以 SQLite 实现 Redis 兼容层，无需外部 Redis；对话、记忆与任务数据统一落库                |
+| 管理面板 | 与主服务共用 Express 的 WebUI，挂载 `/yunzai`                                            |
+| 渲染     | Playwright 浏览器单例与并发队列，可选独立 HTTP 渲染服务                                  |
+| 协议适配 | 内置 OneBotv11、QQBot、GSUIDClient 与 stdin                                              |
 | 宿主插件 | 新增 AIGC 入口、WebUI 登录、Token 看板、代发言与维护任务等，移除关键词添加与插件安装命令 |
-| 运行环境 | Node.js >= 24.22、FFmpeg 与 Playwright Chromium，无需外部 Redis |
-| 测试 | 提供 `test/ai_core` 测试，运行 `pnpm test` |
+| 运行环境 | Node.js >= 24.22、FFmpeg 与 Playwright Chromium，无需外部 Redis                          |
+| 测试     | 提供 `test/ai_core` 测试，运行 `pnpm test`                                               |
 
 - 插件仍使用 `plugin` 基类、事件监听、规则匹配、权限与上下文接口，miao-plugin、genshin 等插件按原有方式加载。
 - 上游的 ComWeChat、GSUIDCore、OPQBot、Milky、Satori 适配器未内置；现有协议端可通过 OneBotv11 接入。
