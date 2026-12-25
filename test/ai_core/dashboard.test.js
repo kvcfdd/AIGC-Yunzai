@@ -1,5 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import { getDashboard, buildDateRange, formatDay, parseDay } from "../../lib/webui/dashboard.js"
 
 class FakeRedis {
@@ -87,6 +88,56 @@ test("dashboard: 不选 bot 时使用 total 统计键", async () => {
   assert.equal(data.messages.totals.sent, 30)
   // 不选 bot 时包含全部 token 键
   assert.equal(data.tokens.totals.input, 1159)
+})
+
+function mockSolver(t, platform = process.platform) {
+  const stat = fs.promises.stat
+  const binary = platform === "win32" ? "geetest-solver.exe" : "geetest-solver"
+  t.mock.method(fs.promises, "stat", async (file, ...args) => {
+    if (!String(file).startsWith("plugins/genshin/tools/")) return stat(file, ...args)
+    if (file !== `plugins/genshin/tools/${binary}`) throw new Error("过码程序不存在")
+    return { isFile: () => true }
+  })
+}
+
+test("只有其他系统的过码程序时隐藏统计并跳过过码键查询", async t => {
+  mockSolver(t, process.platform === "win32" ? "linux" : "win32")
+  const redis = seed()
+  redis.set("geetest:2026-11-01", "1:1:111")
+  const get = t.mock.method(redis, "get")
+  const keys = t.mock.method(redis, "keys")
+  const data = await getDashboard({}, { from: "2026-11-01", to: "2026-11-02" }, { redis, cpuUsage: 0 })
+  assert.equal(data.geetest, null)
+  assert.equal(data.messages.totals.received, 70)
+  assert.ok([...get.mock.calls, ...keys.mock.calls].every(call => !call.arguments[0].startsWith("geetest:")))
+})
+
+test("概览按日期汇总全部机器人的过码记录，平均耗时包含失败次数", async t => {
+  mockSolver(t)
+  const redis = new FakeRedis()
+  redis.set("geetest:2026-12-23", "50:0:8000")
+  redis.set("geetest:2026-12-24", "0:1:3000")
+  redis.set("geetest:2026-12-25", "1:1:111")
+  const { geetest } = await getDashboard({}, { from: "2026-12-24", to: "2026-12-25", bot: "100" }, { redis, cpuUsage: 0 })
+  assert.deepEqual(geetest.totals, { success: 1, failed: 2, total: 3, averageMs: 1037 })
+  assert.deepEqual(geetest.series, [
+    { date: "2026-12-24", success: 0, failed: 1, total: 1, averageMs: 3000 },
+    { date: "2026-12-25", success: 1, failed: 1, total: 2, averageMs: 55.5 },
+  ])
+})
+
+test("概览忽略无效记录和零次记录", async t => {
+  mockSolver(t)
+  const redis = new FakeRedis()
+  redis.set("geetest:2026-12-22", "0:0:300")
+  redis.set("geetest:2026-12-23", "1:-2:3")
+  redis.set("geetest:2026-12-24", "1:2:无效")
+  redis.set("geetest:2026-12-25", "1:1:111")
+  const { geetest } = await getDashboard({}, { from: "2026-12-21", to: "2026-12-25" }, { redis, cpuUsage: 0 })
+  assert.deepEqual(geetest.totals, { success: 1, failed: 1, total: 2, averageMs: 55.5 })
+  assert.equal(geetest.series.length, 1)
+  const empty = await getDashboard({}, { from: "2026-12-21", to: "2026-12-24" }, { redis, cpuUsage: 0 })
+  assert.deepEqual(empty.geetest, { totals: { success: 0, failed: 0, total: 0, averageMs: null }, series: [] })
 })
 
 test("dashboard: 机器人列表", async () => {

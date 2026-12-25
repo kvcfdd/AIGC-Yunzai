@@ -4,10 +4,59 @@ import Database from "better-sqlite3"
 import * as memory from "../../lib/webui/memory.js"
 import { addNote, getNote } from "../../lib/ai_core/memory/note-store.js"
 import { insertStories } from "../../lib/ai_core/memory/summary-store.js"
+import { rememberRecent } from "../../lib/ai_core/memory/recent.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
 const sid = { self_id: "9", user_id: "1" }
+
+test("记忆归属按三个来源的最近更新时间去重分页，只统计本页", t => {
+  const database = new Database(":memory:")
+  t.after(() => database.close())
+  const now = Date.now()
+  for (let i = 1; i <= 22; i++) addNote(database, { selfId: "9", scope: "user", ownerId: String(i), content: "便签" })
+  addNote(database, { selfId: "9", scope: "group", ownerId: "1", content: "同号群" })
+  addNote(database, { selfId: "8", scope: "user", ownerId: "1", content: "另一机器人" })
+  database.prepare("UPDATE aigc_memory_note SET updated_at=?+id").run(now - 1000)
+  const stories = [{ summary: "话题一" }, { summary: "话题二" }]
+  insertStories(database, { sid, day: "2026-12-25", stories })
+  insertStories(database, { sid: { ...sid, user_id: "故事" }, day: "2026-12-25", stories })
+  insertStories(database, { sid: { ...sid, user_id: "空" }, day: "2026-12-25", stories: [{ isEmpty: true, summary: "占位" }] })
+  database.prepare("UPDATE aigc_memory_story SET updated_at=?").run(now - 500)
+  for (const [user_id, time] of [
+    ["失效", now - 4 * 86400000],
+    ["近期", now - 100],
+    ["1", now],
+  ]) {
+    rememberRecent(database, { ...sid, user_id }, 1, [{ role: "user", content: "周末活动安排" }], time)
+  }
+
+  const first = memory.getOverview(database)
+  assert.equal(first.hasMore, true)
+  assert.equal(first.ownerKeys.length, 20)
+  assert.deepEqual(first.ownerKeys.slice(0, 5), ["9:user:1", "9:user:近期", "9:user:故事", "8:user:1", "9:group:1"])
+  assert.equal(first.noteOwners.length, 18)
+  assert.equal(first.storyOwners.find(row => row.user_id === "1").stories, 2)
+  assert.equal(first.recentOwners.length, 2)
+  const last = memory.getOverview(database, { cursor: first.nextCursor })
+  assert.equal(last.hasMore, false)
+  assert.equal(last.nextCursor, null)
+  assert.deepEqual(
+    last.ownerKeys,
+    [7, 6, 5, 4, 3, 2].map(id => `9:user:${id}`),
+  )
+  assert.equal(last.storyOwners.length + last.recentOwners.length, 0)
+  assert.equal(new Set([...first.ownerKeys, ...last.ownerKeys]).size, 26)
+  const all = memory.getOverview(database, { limit: 30 })
+  assert.equal(all.hasMore, false)
+  assert.equal(all.ownerKeys.length, 26)
+  const added = addNote(database, { selfId: "9", scope: "user", ownerId: "新", content: "新增便签" })
+  database.prepare("UPDATE aigc_memory_note SET updated_at=? WHERE id=?").run(now + 1000, added.id)
+  assert.deepEqual(memory.getOverview(database, { cursor: first.nextCursor }).ownerKeys, last.ownerKeys)
+  assert.throws(() => memory.getOverview(database, { cursor: "无效" }), /cursor/)
+  assert.throws(() => memory.getOverview(database, { cursor: ["x", "y"] }), /cursor/)
+  assert.throws(() => memory.getOverview(database, { limit: 501 }), /limit/)
+})
 
 test("webui memory: 概览、便签编辑与删除", () => {
   const database = new Database(":memory:")

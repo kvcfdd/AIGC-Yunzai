@@ -44,6 +44,8 @@ const calls = []
 let previous
 const root = path.resolve("lib/webui/public")
 const go = async () => {
+  let solverInstalled = true
+  let singleDay = false
   const instance = await browser.getBrowser()
   const page = await instance.newPage({ viewport: { width: 1390, height: 900 }, reducedMotion: "reduce" })
   try {
@@ -83,7 +85,9 @@ const go = async () => {
           return total
         }
         data.system = state.system
-        data.range = { from: series[0].date, to: series.at(-1).date }
+        data.range = singleDay ? { from: series.at(-1).date, to: series.at(-1).date, days: 1 } : { from: series[0].date, to: series.at(-1).date, days: series.length }
+        const geetest = { success: 1, failed: 1, total: 2, averageMs: 55.5 }
+        data.geetest = solverInstalled ? { totals: geetest, series: [{ date: data.range.to, ...geetest }] } : null
         data.messages = { series: series.map((d, i) => ({ date: d.date, received: [74, 54, 130, 121, 178, 129, 140][i], sent: [20, 16, 42, 32, 53, 48, 29][i] })) }
         data.tokens = { channels: ["main", "subagent"].map(channel => ({ channel, ...sum(series.map(d => d.channels[channel])) })), series, totals: sum(series), users: [32000, 12000, 10750, 8700, 5100, 3250].map((total, i) => ({ id: 8000123 + i, total })), groups: [{ id: "8155", total: 71000 }] }
       }
@@ -105,6 +109,7 @@ const go = async () => {
                 turn: 4,
                 role: "assistant",
                 content: "我来核对活动日程和报名记录。",
+                thinking: u.searchParams.get("thinking") === "1" ? "核对活动时间和已报名人数。" : undefined,
                 created_at: now,
                 calls: [
                   { id: "a", name: "read", arguments: JSON.stringify({ path: "活动安排/日程.md", limit: 20 }) },
@@ -113,7 +118,9 @@ const go = async () => {
               },
               { turn: 4, role: "tool", tool: "read", callId: "b", content: "已有 12 人报名。", created_at: now },
               { turn: 4, role: "tool", tool: "read", callId: "a", content: "下次活动定于下周六下午三点举行。", created_at: now },
-              { turn: 4, role: "assistant", content: "下周六下午三点。", created_at: now },
+              { turn: 4, role: "assistant", content: "下周六下午三点。已有 12 人报名。", created_at: now },
+              { turn: 5, role: "user", content: "地点也定了吗？", created_at: now },
+              { turn: 5, role: "assistant", content: "定了，在二楼活动室。", created_at: now },
             ],
             history: u.searchParams.get("history") === "1",
           },
@@ -151,6 +158,23 @@ const go = async () => {
     const click = selector => page.locator(selector).first().click()
     const wait = selector => page.waitForSelector(selector)
     await wait("#cache-channel")
+    assert.deepEqual(await page.locator(".geetest-metrics strong").allTextContents(), ["50%", "1", "1", "55.5 ms"])
+    await click(".geetest-head")
+    await wait(".geetest-head + .dash-table-wrap")
+    assert.equal(await page.innerText(".geetest-head + .dash-table-wrap tbody td:last-child"), "55.5 ms")
+    await click("#dash-refresh")
+    await page.waitForSelector('#dash-results[aria-busy="false"]', { state: "attached" })
+    assert.ok(await page.isVisible(".geetest-head + .dash-table-wrap"))
+    solverInstalled = false
+    await click("#dash-refresh")
+    await page.waitForSelector('#dash-results[aria-busy="false"]', { state: "attached" })
+    assert.equal(await page.locator(".geetest-head").count(), 0)
+    solverInstalled = true
+    singleDay = true
+    await click("#dash-refresh")
+    await page.waitForSelector('#dash-results[aria-busy="false"]', { state: "attached" })
+    assert.equal(await page.locator(".geetest-head").count(), 1)
+    assert.equal(await page.locator(".geetest-more").count(), 0)
     await page.locator(".cache-grid").evaluate(el => el.scrollIntoView({ block: "center" }))
     await screenshot("cache")
     await page.selectOption("#cache-channel", "subagent")
@@ -198,9 +222,31 @@ const go = async () => {
     await click("#agent-nav")
     await wait(".ops-message")
     assert.equal(await page.locator(".ops-flag").count(), 0)
+    assert.deepEqual(await page.locator(".ops-bubble").allTextContents(), ["下次活动定在什么时候？", "下周六下午三点。已有 12 人报名。", "地点也定了吗？", "定了，在二楼活动室。"])
+    const checkChat = async () => {
+      const user = await page.locator(".ops-message.user .ops-bubble").first().boundingBox()
+      const bot = await page.locator(".ops-message.assistant .ops-bubble").first().boundingBox()
+      assert.ok(user.x > bot.x && user.x + user.width > bot.x + bot.width)
+      assert.equal(await page.locator(".ops-process[open], .ops-call[open]").count(), 0)
+      assert.equal(await page.locator(".ops-process > summary").innerText(), "思考过程 · 2 次工具调用")
+      assert.ok(await page.getByText("我来核对活动日程和报名记录。").isHidden())
+      assert.ok(await page.getByText("核对活动时间和已报名人数。").isHidden())
+    }
+    await checkChat()
     await screenshot("sessions")
+    const summaryText = page.locator(".ops-summary .ops-text")
+    assert.ok(await summaryText.isHidden())
+    await click(".ops-summary summary")
+    assert.ok(await summaryText.isVisible())
+    await click(".ops-summary summary")
     const cards = page.locator(".ops-call")
     assert.equal(await cards.count(), 2)
+    await click(".ops-process > summary")
+    assert.ok(await page.getByText("核对活动时间和已报名人数。").isVisible())
+    assert.ok(await page.getByText("我来核对活动日程和报名记录。").isVisible())
+    assert.ok(await cards.first().locator("pre").isHidden())
+    await cards.first().locator("summary").click()
+    await cards.last().locator("summary").click()
     assert.match(await cards.first().locator("pre").innerText(), /日程.md/)
     assert.match(await cards.first().locator("p").innerText(), /下周六/)
     assert.match(await cards.last().locator("p").innerText(), /12 人/)
@@ -212,11 +258,17 @@ const go = async () => {
     assert.ok(await cards.first().locator("pre").isHidden())
     await click('[data-op="history"]')
     await wait('[data-op="history"].primary')
+    assert.equal(await page.locator(".ops-summary").count(), 0)
     assert.equal(await cards.count(), 2)
-    assert.match(await cards.last().locator("pre").innerText(), /报名记录.md/)
     await page.setViewportSize({ width: 360, height: 800 })
     await click(".ops-row")
     await fits(".ops-detail")
+    await checkChat()
+    await screenshot("sessions-mobile")
+    await click(".ops-process > summary")
+    await cards.first().locator("summary").click()
+    await cards.last().locator("summary").click()
+    assert.match(await cards.last().locator("pre").innerText(), /报名记录.md/)
     await cards.first().evaluate(el => el.scrollIntoView({ block: "center" }))
     await screenshot("tool-inputs-mobile")
     await cards

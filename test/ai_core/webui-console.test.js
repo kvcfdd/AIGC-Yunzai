@@ -154,6 +154,33 @@ test("个人会话列表默认只返回最近 20 个，可继续加载更早会�
   assert.equal(more.tasks.at(-1).user_id, "u0")
 })
 
+test("窗口和历史按需提取助手的思考文本，排除签名和加密回放内容", t => {
+  const db = open(t)
+  initSchema(db)
+  const ai = { config, memory: { getSessionTokens: () => 0 } }
+  const records = [
+    ["user", { reasoning_content: "secret" }],
+    ["assistant", { reasoning_content: "核对日期", reasoning_parts: [{ text: "重复", signature: "secret" }], response_items: [{ encrypted_content: "secret" }] }],
+    ["assistant", { reasoning_parts: [{ text: "查询", signature: "secret" }, { redacted: "secret", text: "secret" }, null, "不可用", { text: "结果" }] }],
+    ["assistant", { reasoning_content: "长".repeat(8200) }],
+    ["assistant", { reasoning_parts: [{ signature: "secret" }] }],
+    ["assistant", "非 JSON"],
+  ]
+  for (const [seq, [role, payload]] of records.entries()) {
+    const raw = typeof payload === "string" ? payload : JSON.stringify(payload)
+    db.prepare("INSERT INTO aigc_context VALUES ('9','1',1,?,?,?,?,?)").run(seq, role, "正文", raw, seq)
+    db.prepare("INSERT INTO aigc_message(self_id,user_id,turn,role,content,payload,created_at) VALUES ('9','1',1,?,?,?,?)").run(role, "正文", raw, seq)
+  }
+  for (const history of ["0", "1"]) {
+    const messages = getAgents(ai, db, "sessions", { history, thinking: "1" }).tasks[0].messages
+    assert.deepEqual(
+      messages.map(m => m.thinking),
+      [undefined, "核对日期", "查询结果", "长".repeat(8192) + "…", undefined, undefined],
+    )
+    assert.doesNotMatch(JSON.stringify(messages), /secret|signature|reasoning_|response_items|payload/)
+  }
+})
+
 test("窗口和历史返回每次工具输入，跨页补查同轮调用，排除模型回放字段", t => {
   const db = open(t)
   initSchema(db)

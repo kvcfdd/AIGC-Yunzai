@@ -2543,7 +2543,7 @@ margin:5px 0 0;color:var(--secondary);font-size:12.5px;line-height:1.55;overflow
 }
 
 @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-  :is(.section-card, .array-item, .multi-select, .json-control)::details-content {
+  :is(.section-card, .array-item, .multi-select, .json-control, .ops-summary, .ops-process, .ops-call)::details-content {
     interpolate-size: allow-keywords;
     block-size: 0;
     overflow: clip;
@@ -2551,7 +2551,7 @@ margin:5px 0 0;color:var(--secondary);font-size:12.5px;line-height:1.55;overflow
     transition: block-size 260ms var(--ease-glide), opacity 140ms ease, content-visibility 260ms allow-discrete;
   }
 
-  :is(.section-card, .array-item, .multi-select, .json-control)[open]::details-content {
+  :is(.section-card, .array-item, .multi-select, .json-control, .ops-summary, .ops-process, .ops-call)[open]::details-content {
     block-size: auto;
     opacity: 1;
     transition: block-size 320ms var(--ease-glide), opacity 210ms ease 35ms, content-visibility 320ms allow-discrete;
@@ -3661,6 +3661,80 @@ font-size:13px;color:var(--text);font-weight:600;
 .dash-kpi-main {margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
 .dash-kpi-main strong {letter-spacing:-.035em;line-height:1.2;font-size:clamp(21px,2.42cqw,32px);font-weight:650;white-space:nowrap}
 .dash-spark {width:34%;height:33px;min-width:0;overflow:visible;color:var(--kpi)}
+.geetest-head {
+  display: grid;
+  grid-template-columns: minmax(155px, 1.2fr) 4fr auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 21px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+.geetest-head h2 {
+  color: var(--text);
+}
+.geetest-metrics {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1.2fr;
+  gap: 12px;
+}
+.geetest-metrics strong {
+  display: block;
+  margin-top: 3px;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+}
+.geetest-metrics strong span {
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+.geetest-rate,
+.geetest-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+}
+.geetest-rate::before {
+  content: "";
+  width: 42px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--rate), var(--red) 0);
+  mask: radial-gradient(closest-side, transparent 70%, #000 73%);
+}
+.geetest-more .section-chevron {
+  margin-top: 0;
+  border-color: currentColor;
+}
+@container dashboard (max-width: 780px) {
+  .geetest-head {
+    grid-template-columns: 1fr auto;
+    padding: 15px 16px;
+  }
+  .geetest-metrics {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+  .geetest-metrics strong {
+    font-size: 18px;
+  }
+}
+@container dashboard (max-width: 490px) {
+  .geetest-metrics {
+    grid-template-columns: 1.3fr 1fr;
+  }
+  .geetest-metrics > :last-child {
+    grid-area: 1 / 2;
+  }
+  .geetest-head + .dash-table-wrap :is(th, td) {
+    padding-inline: 5px;
+    white-space: nowrap;
+  }
+}
 .dash-chart-card {display:flex;flex-direction:column}
 .dash-trends .dash-chart {margin-top:auto}
 .dash-trends .card-head p {font-size:11.5px}
@@ -4571,14 +4645,24 @@ color:var(--tertiary);font-size:11.5px;line-height:1.6;margin-top:7px;overflow-w
   min-width: 0;
 }
 
+.memory-owners-card h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .memory-owners {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: max(320px, 100dvh - 260px);
+  overflow: auto;
+  scrollbar-width: thin;
 }
 
 .memory-owner {
   align-items: flex-start;
+  flex: none;
   background: var(--fill);
   border: 1px solid transparent;
   border-radius: var(--radius-small);
