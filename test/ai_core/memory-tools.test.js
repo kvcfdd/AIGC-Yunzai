@@ -91,17 +91,17 @@ test("memory_search: 总结未开启时不可用", async () => {
   const ctx = makeContext()
   ctx.config.aigc.memory.enable = false
   const r = await registry.execute("memory_search", { query: "奶茶" }, ctx)
-  assert.equal(r.result, "Daily memory summaries are disabled.")
+  assert.equal(r.result, "长期记忆故事功能未开启。")
 })
 
 test("memory_search: 无过滤条件报错", async () => {
   const r = await registry.execute("memory_search", {}, makeContext())
-  assert.match(r.error, /query or start_time/)
+  assert.match(r.error, /query 或 start_time/)
 })
 
 test("memory_search: start_time 晚于 end_time 报错", async () => {
   const r = await registry.execute("memory_search", { start_time: "2026-11-08", end_time: "2026-11-01" }, makeContext())
-  assert.match(r.error, /start_time is later than end_time/)
+  assert.match(r.error, /start_time 不能晚于 end_time/)
 })
 
 test("memory_search: 时间格式无效报错", async () => {
@@ -113,7 +113,7 @@ test("memory_search: 时间格式无效报错", async () => {
 
 test("memory_search: 缺少对话上下文", async () => {
   const r = await registry.execute("memory_search", { query: "奶茶" }, { config: { aigc: { memory: { enable: true } } } })
-  assert.equal(r.result, "No active conversation context.")
+  assert.equal(r.result, "当前没有可用的对话上下文。")
 })
 
 test("memory tools: 旁听模式不能检索、读取或写入长期记忆", async () => {

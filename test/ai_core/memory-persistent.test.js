@@ -110,8 +110,8 @@ test("persistent: 用户与群画像分别按 2000 / 1500 字限制", async t =>
   await updatePersistentMemory({ scope: "group", content: group, event: userEvent, database })
 
   const ctx = await buildPersistentMemoryContext(userEvent, { database })
-  assert.match(ctx, /用户画像 \[\d+% — \d+\/2000 字\]/)
-  assert.match(ctx, /群画像 \[\d+% — \d+\/1500 字\]/)
+  assert.match(ctx, /## 用户画像\n/)
+  assert.match(ctx, /## 群画像\n/)
   assert.match(ctx, /甲{10}/)
   assert.match(ctx, /丙{10}/)
 
@@ -188,7 +188,8 @@ test("persistent: 空记忆不注入占位，有记忆后只注入内容", async
   const filled = await buildPersistentMemoryContext(userEvent, { database })
   assert.doesNotMatch(filled, /当前没有长期记忆/)
   assert.match(filled, /喜欢简洁回答/)
-  assert.match(filled, /\d+% — \d+\/2000 字/)
+  assert.match(filled, /## 用户画像/)
+  assert.doesNotMatch(filled, /% —/)
 })
 
 test("persistent: 照抄注入格式的 '- ' 前缀也能写入和删除", async t => {

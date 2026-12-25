@@ -104,14 +104,14 @@ test("inject: 合成事件带来源标记并按来源包装", async () => {
   const generic = await createInjectedEvent({ self_id: "9", user_id: "1", text: "提醒喝水" }, {})
   assert.equal(generic._inject_source, INJECT_SOURCE.GENERIC)
   assert.match(generic.msg, /^<injected_message source="inject">/)
-  assert.match(generic.msg, /<notice>本轮由系统自动注入/)
+  assert.match(generic.msg, /<notice>本轮由系统自动发送/)
 })
 
 test("inject: 后台附件与提问提示携带准确字段说明", async () => {
   const id = "img_" + "a".repeat(24)
   const done = await createInjectedEvent({ self_id: "9", user_id: "1", text: "结果", source: INJECT_SOURCE.AGENT, agent_task: { task_id: "t1", status: "done", attachments: [id] } }, {})
   assert.match(done.msg, new RegExp(`<attachments>${id}</attachments>`))
-  assert.match(done.msg, /按 img_、vid_、aud_、file_ 前缀识别附件类型/)
+  assert.match(done.msg, /请用 media 按顺序把这些附件发给用户/)
   const input = await createInjectedEvent({ self_id: "9", user_id: "1", text: "问题", source: INJECT_SOURCE.AGENT, agent_task: { task_id: "t1", status: "need_input" } }, {})
   assert.match(input.msg, /传入原 task_id/)
   assert.match(input.msg, /把用户回复填入 prompt/)

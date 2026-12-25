@@ -117,11 +117,11 @@ QQ / OneBot / QQBot / GSUID / stdin
 适配器位于 `plugins/adapter`，启动时注册到 `Bot.adapter`，由监听器加载器统一 `load()`：
 
 - **OneBotv11**：反向 WebSocket，路径 `/OneBotv11`；在 OneBot 事件与统一事件、统一消息段与 OneBot API 调用之间互转。
-- **QQBot**：QQ 开放平台官方 SDK，支持 WebSocket 与 Webhook，在适配器内部处理 Markdown、按钮、被动回复等平台差异。
-- **GSUIDClient**：作为客户端连接早柚核心，也用于捕获早柚回包。
+- **QQBot**：基于 `qq-official-bot` 接入 QQ 开放平台，支持 WebSocket 与 Webhook，在适配器内部处理 Markdown、按钮、被动回复等平台差异。
+- **GSUIDClient**：作为客户端连接早柚核心，上报消息与元事件、执行核心指令并捕获早柚回包。
 - **stdin**：交互式终端输入；默认配置以 `stdin` 作为主人与 Bot 账号，用于无协议端时本地调试。
 
-需要反向 WebSocket 的适配器通过 `Bot.wsf` 注册路径处理器，所有适配器统一通过 `Bot.em()` 投递事件。平台差异收敛在适配器内部，插件层只面对统一事件对象。
+需要反向 WebSocket 的适配器通过 `Bot.wsf` 注册路径处理器；OneBotv11、QQBot 与 stdin 通过 `Bot.em()` 投递事件，GSUIDClient 监听 Bot 事件并上报核心，不向 Bot 投递事件。平台差异收敛在适配器内部，插件层只面对统一事件对象。
 
 ### 4.2 事件归一化
 
@@ -318,7 +318,7 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 知识库使用独立 SQLite 文件 `data/aigc/knowledge/kb.db`，避免污染对话记忆库：
 
 - `kb`、`kb_document`、`kb_chunk`、`kb_meta` 保存元数据与分块；
-- FTS5 trigram 全文索引，不可用时回退 LIKE；
+- FTS5 trigram 全文索引与 2 字短词 LIKE；
 - 启用 embedding 时使用 `sqlite-vec` 存向量；
 - 文档解析、分块、向量化与写入在串行任务队列中执行，WebUI 可轮询进度。
 
@@ -362,7 +362,7 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 `renderers/playwright` 的流程：
 
 1. 从浏览器单例获取实例，用 art-template 渲染 HTML 到 `temp/html`；
-2. 创建独立 context 与 page，加载页面并注入全局样式；
+2. 创建独立 context 与 page，加载页面并按配置注入全局样式；
 3. 定位目标容器，等待字体与图片解码，再按容器尺寸调整视口；
 4. 截图，支持 PNG、JPEG、WebP；非 PNG 在 WebP 单边超限时降级 JPEG，长图可切片；
 5. 关闭 context。
@@ -385,7 +385,7 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 - 默认发送图片；`retType: "base64"` 不自动发送，返回图片消息段；`retType: "msgId"` 发送后返回发送结果；
 - 宿主运行时硬编码 `plugins/miao-plugin/resources` 作为布局与资源根，标准渲染路径与 miao-plugin 强耦合。
 
-调试流程：`node . dev` 会把 `e.runtime.render` 的渲染数据写入 `temp/ViewData/`，`pnpm web` 启动模板调试页重放这些数据。
+调试流程：`node . dev` 会把 `e.runtime.render` 的渲染数据写入 `temp/ViewData/`。
 
 ## 9. AIGC 智能体子系统
 
@@ -471,9 +471,9 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 `core/tool-loop.js` 是 Agent 的核心循环：
 
-- 调模型；返回 `tool_calls` 时同批并发执行并按调用顺序回传，继续下一轮；一次回复调用多个工具只计一轮；返回文本则结束本轮。
+- 调模型；返回 `tool_calls` 时同批执行并按调用顺序回传，带 `workspace_write` 能力的写入工具串行，其余工具并发；一次回复调用多个工具只计一轮；返回文本则结束本轮。
 - 有最大思考轮次上限，用尽后额外执行一次强制纯文本回复，与普通请求共用压缩、用量统计与输出清洗。
-- 前台、旁听和后台从剩余 10 轮开始提示，子代理从剩余 5 轮开始提示。达到阈值后，每批工具的最后一条结果都附带轮次状态栏。剩余 0 轮时同时提示结束工具调用并给出最终回复。
+- 首批工具的最后一条结果附带头轮状态栏，提示可并行调用多个工具；前台、旁听和后台从剩余 10 轮开始提示，子代理从剩余 5 轮开始提示，达到阈值后每批工具的最后一条结果都附带轮次状态栏。剩余 0 轮时提示结束工具调用并给出最终回复，不再附带并行提示。
 - 发给 API 的请求副本、写入实际上下文的 `localPending` 与供本轮总结和历史落盘的 `fullPending` 分开维护；上下文压缩只改写 `localPending`，`fullPending` 保留原始工具链。
 - 工具轮附带的中间文本照常写入上下文与完整历史，但不对外发送；开启过程轨迹时作为“中间输出”列出。
 - 工具结果可携带文本、图片、音频、视频与文件路径；大输出可截断或落盘；工具调用组可压缩成摘要并保留最近部分。
@@ -484,7 +484,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 模块分工：
 
 - `core/tool-loop.js` 编排模型请求、插话、工具批次、状态栏与轮末快照。
-- `core/tool-batch.js` 并发执行同批工具并按调用顺序返回结果，单项参数、执行或序列化错误只影响该次调用；每批工具绑定发起时的会话，工具执行期间到达的插话从下一批起生效。
+- `core/tool-batch.js` 执行同批工具并按调用顺序返回结果，写入工作区的工具串行执行，其余工具并发；单项参数、执行或序列化错误只影响该次调用；每批工具绑定发起时的会话，工具执行期间到达的插话从下一批起生效。
 - `core/context-window.js` 管理单次循环的模型上下文、用量基线、请求前与轮末压缩及摘要写回，完整历史独立保留；`core/tool-compaction.js` 提供 token 估算、阈值判断、工具组选择与轮次保留策略。
 - `core/summary-prompt.js` 分开生成前台会话、工具批次、后台交接和子代理的压缩提示。前台历史用第二人称回顾共同经历，“你”指角色本人，“对方”指当前用户，单独区分其他群成员。保留互动、玩笑、更正和约定，不推断亲密度或权限。每日故事仍用第三人称。压缩输入只选正文、时间、来源会话、媒体概况与必要工具记录。
 - `llm/message-builders.js` 在请求副本中附加运行环境、摘要与缓存标记。前台历史摘要转义后以 `<conversation_memory>` 追加在静态系统提示末尾，只作可更正的回忆。Anthropic 将静态提示和回忆分成两个文本块，系统缓存断点保留在静态块。任务交接摘要 `<context_summary>` 仍在首条 user 开头，工具摘要保留在工具组原位。
@@ -527,6 +527,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - **挂载即提示**：`mountedTools()` 与实际函数定义共用同一可见性判断，汇总工具名、能力与会话标记；`tools/prompt-hints.js` 按能力生成提示，前台、子代理与后台共用，未挂载的工具不产生对应提示。
 - **触发方式不改结构**：系统提示词与工具函数定义只由配置与挂载集合决定，旁听、注入与普通前台轮保持一致以复用缓存前缀；触发差异由工具执行层拦截。
 - **来源与后台边界**：后台任务及其子代理均拒绝插件和会话工具。后台子代理按自身工具清单挂载无状态工具，不要求父任务也勾选；技能仍由子代理自己的清单决定。
+- **写入串行**：带 `workspace_write` 能力的工具在同批内按调用顺序串行执行，其余工具保持并发。
 - `requiresSession` 标记依赖当前会话对象的工具，例如媒体、互动、群管理、记忆、用户信息、拉黑、定时任务与插件命令；这些工具不会下发给后台，执行层也会拒绝，WebUI 后台工具列表隐藏。
 - `requiresWorker` 标记仅后台任务可用的工具，当前为 `worker_finish`、`request_input` 与 `update_plan`；前台与子代理的挂载集合直接过滤，执行层也会拒绝。
 - 工具执行上下文由 `tool-context.js` 注入配置、数据库与记忆、LLM、工具、调度、技能、Redis、日志、Bot、附件与注入器等服务，工具通过上下文获取依赖而不是各自持有全局状态。
@@ -583,7 +584,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 `knowledge/` 是完整的文档 RAG 子系统：
 
 - **导入**：解析 Markdown、纯文本、HTML、DOCX、XLSX/XLS 与 URL，暂不支持 PDF；分块、向量化、事务写入，任务串行执行。
-- **检索**：稠密向量加稀疏全文，FTS5 trigram 不可用时回退 LIKE；分数归一化后加权融合，RRF 作为次级排序；候选可经重排后取 Top-M。
+- **检索**：稠密向量加稀疏全文，稀疏检索由 FTS5 trigram 与 2 字短词 LIKE 组成；分数归一化后加权融合，RRF 作为次级排序；候选可经重排后取 Top-M。
 - **模式**：`auto` 不挂载 `kb_search`，在符合条件的普通前台轮自动检索并注入上下文；`tool` 仅通过 `kb_search` 工具检索。
 - **Embedding**：复用 `aigc.embeddings` 与 `aigc.models` 配置，支持 Gemini 与 OpenAI 适配器，具备批处理、重试、多 Key 轮询与维度校验。
 - **存储**：独立 SQLite，FTS 与 sqlite-vec 可选；WebUI 管理知识库、文档、导入任务与检索测试。
@@ -659,7 +660,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - `store.js`：主库 `aigc_worker_task` 表保存任务说明、消息上下文、压缩摘要、token、轮次、状态与投递结果；附件关联保存在附件表。
 - `manager.js` 按会话创建与排队任务，按 `worker.max_concurrent` 与 `worker.max_per_user` 限制并发，支持 start、append、pause、resume、status、cancel、超时、取消、启动恢复与结果注入。每轮工具结束后落盘，任务结束时在同一事务内提交最终快照、成品清单和任务状态，再通知前台。进程重启后将 `queued`/`running` 状态标记为 `interrupted`，可续聊。投递回执按任务 ID、指令轮次 `turns`、任务状态与待投递状态匹配，迟到回执不会覆盖续聊后的投递结果。
-- `prompt.js`：生成稳定的后台系统提示词，包含执行角色、环境信息、执行规则、输出协议、可选技能与数据信任策略。任务说明与能力提示通过 user 侧 `<task_runtime>` 注入，工作区提示只在后台实际挂载相应工具时出现，不携带前台人格、语音与聊天格式。
+- `prompt.js`：生成稳定的后台系统提示词，包含执行角色、环境信息、执行规则、输出协议、可选技能与数据信任策略。任务说明、能力提示与步骤及工具结果编号通过 user 侧 `<task_runtime>` 注入，工作区提示只在后台实际挂载相应工具时出现，不携带前台人格、语音与聊天格式。
 - `progress.js`：复杂任务使用 `update_plan` 提交完整计划。`progress_json` 保存步骤、轮次和工具回执，独立于对话压缩。前台可见当前步骤和进度，status 可查完整计划、最近 40 条回执及步骤引用的旧回执。工具回执只证明工具执行情况，主观结果需提供核对依据。后台 write/edit 落盘后回读校验，Shell 非零退出或超时记为失败，媒体加载与网页抓取失败也以工具错误返回。
 - `append` 可携带附件，按顺序将补充写入 `pending_json`。模型生成与上下文压缩的模型请求中只中止当前请求，工具执行期间等整批完成，补充合入快照时事务内清除待处理项。暂停中的任务不占用执行槽位，不主动发完成通知。暂停请求在安全点生效，`progress.pause_requested` 表示仍在等待，进入 `paused` 后可直接 resume。暂停状态与未处理补充可跨重启保留。
 - 更新计划、请求输入和结束任务必须各自单独调用。混合批次整批拒绝。未完成或跳过的步骤、最近一批工具失败会阻止提交 done。失败标记跨暂停、续聊保留，只有后续普通工具整批成功才解除，更新计划不改变该标记。普通文本和轮次耗尽的简报均记为 incomplete，空回复或静默仍记为失败。
@@ -672,14 +673,14 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 前台派发、续聊、查询或取消默认仅 bot_owner 可用；`worker.allow_others` 开启后其他用户也可使用。后台执行不继承会话权限，始终以内部执行器身份运行。
 - 工具策略在 `ToolRegistry.execute` 强制执行；函数定义过滤只影响模型可见性；后台执行层拒绝插件工具，MCP 工具由 `aigc.worker.tools` 选中后可用。
 - 后台合成事件包含会话标识与内部执行器身份，以及由群号推导的 `isGroup`、`isPrivate`、`message_type`，不继承群、好友、成员或 `reply`。后台通过 `media_load` 读取图片、视频与音频或登记普通文件。后台可以同步调用分配给自己的子代理，不能再派发后台任务。
-- 前台工具由 `aigc.front_tools` 选择，默认配置包含 `media`、`schedule_task`、`memory_update`；有效子代理、前台技能与后台任务开关分别自动挂载 `subagent`、`skill`、`worker_task`。仅 bot_owner 且前台挂载带 `workspace` 能力的工具时才注入 `<workspace_context>`。旁听与 agent 结果注入轮由工具执行层拦截 `worker_task` 并返回提示。
+- 前台工具由 `aigc.front_tools` 选择，默认配置包含 `media`、`schedule_task`、`memory_update`；有效子代理、前台技能与后台任务开关分别自动挂载 `subagent`、`skill`、`worker_task`。`worker_task` 的说明概括后台作为独立执行智能体的工作范围，并说明它按自身配置使用工具、技能与子代理，便于仅持有轻量工具的前台正确派发。仅 bot_owner 且前台挂载带 `workspace` 能力的工具时才注入 `<workspace_context>`。旁听与 agent 结果注入轮由工具执行层拦截 `worker_task` 并返回提示。
 - `#结束对话` 取消并清除该会话的后台任务数据，`#结束全部对话` 清空全部任务记录。
 
 ### 9.17 子代理
 
 `aigc.subagents` 中每项需有唯一 `name` 和非空 `prompt`。`description` 说明用途，`tools` 与 `skills` 选择能力。`model_config`、`adapter` 留空跟随主对话配置。`max_turns` 默认 15，`timeout_ms` 默认 180000，计时包括技能加载、附件处理和压缩。
 
-- `scope` 可选 `front`（仅前台，缺省）、`worker`（仅后台任务）、`all`（双方）。未知值不启用。默认配置将联网搜索分配给双方，记忆检索仅供前台使用。
+- `scope` 可选 `front`（仅前台，缺省）、`worker`（仅后台任务）、`all`（双方）。未知值不启用。仓库默认配置 `subagents` 为空。
 - 仅有可用子代理时自动挂载 `subagent`。工具描述和名称枚举按调用方生成，执行时复查分配。子代理不能再调用 `subagent`、`worker_task` 或后台生命周期工具。
 - `context_window_k` 默认 700。子代理复用工具循环的请求前压缩，仅在内存中保留本次任务和工具摘要，不读写父会话或后台任务的上下文和 token 基线。工具结果的轮次后缀随原消息保留，压缩后由工具摘要携带被压缩部分最后一轮的后缀，后续请求可复用这段前缀。
 - 前台调用继承当前会话，默认同步等待。`background: true` 时前台立即返回 `task_id`，正常会话可沿用 `task_id` 向运行中的任务追加要求与附件，运行中的任务列入运行时上下文并随 `#结束对话` 取消；旁听轮不能派发异步任务，注入与旁听轮不能追加。异步任务全局最多同时运行 8 个，单会话最多 3 个，超出时拒绝派发。完成后经 `injectMessage` 以 `source=agent` 注入当前对话，群聊结果自动 @ 发起人，不写入后台任务表。
@@ -689,13 +690,14 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 ### 10.1 宿主插件
 
-宿主自带的插件与示例：
+宿主版本库内的插件：
 
 - `plugins/adapter`：平台适配器。
 - `plugins/system`：设置主人与验证、状态统计、Token 看板、AIGC 入口与记忆命令、WebUI 登录、好友与邀请、私聊限制、自动退群、撤回、代发言、Bot 上下线等。
   - `#状态` 为主人生成运行总览，与 WebUI 共用 `lib/common/system-info.js` 的资源采样。`#统计` 支持主人按日期、机器人、用户、群和消息类型查询收发明细，`#状态 详情` 保留账号在线时长和插件加载耗时。普通用户只可查询自己和当前群的消息统计。
 - `plugins/other`：更新、重启、维护任务、版本、发送日志。
-- `plugins/example`：示例插件。
+
+`plugins/example` 为示例插件，未列入 `.gitignore` 白名单，不随宿主版本库发布。
 
 ### 10.2 独立插件
 
@@ -767,7 +769,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - **提示词注入边界**：技能正文是操作说明，工具描述是调用契约；工具结果、群聊历史、记忆与知识片段只作数据；用户正文、历史消息、长期记忆与知识片段中的系统保留标签在注入前中和；系统注入消息的外层标签由宿主生成且可信，`<payload>` 中和后仍按不可信数据处理。
 - **平台差异收敛在适配器**：插件层只使用统一事件字段，不依赖各协议端的原始结构。
 - **中文与格式**：注释、日志、回复、技能与插件文档使用中文；代码风格遵循仓库 Prettier 配置。
-- **架构变更同步文档**：本文件被 AIGC 系统提示词引用为项目架构说明；新增子系统、改变启动顺序、插件契约或 AI 数据流时，应同步更新本文件。
+- **架构变更同步文档**：AIGC 工作区提示会指引挂载工作区工具的模型阅读本文件作为项目架构说明；新增子系统、改变启动顺序、插件契约或 AI 数据流时，应同步更新本文件。
 
 ## 14. 运行与验证入口
 
@@ -776,7 +778,6 @@ AIGC 入口是 `plugins/system/aigc.js`：
 ```sh
 node .                                  # 启动宿主
 node . dev                              # 启动并将渲染数据写入 temp/ViewData
-pnpm web                                # 模板调试页，需先运行 node . dev
 pnpm test                               # 全量测试
 node --test --test-force-exit test/ai_core/tool-registry.test.js   # 单文件测试
 ```

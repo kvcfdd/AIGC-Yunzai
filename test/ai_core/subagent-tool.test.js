@@ -227,7 +227,7 @@ test("subagent: 挂载会话工具时才提示不要重复发送", async () => {
   const ctx = { event: { self_id: "9", user_id: "1", isMaster: true }, config: makeConfig([sessionAgent]), llm: localProvider, tools: sessionTools, logger: globalThis.logger }
   await tools.tools.get("subagent").execute({ name: "talker", task: "戳一下" }, ctx)
 
-  assert.match(callsLocal[0][0].content, /工具已经直接作用于当前会话/)
+  assert.match(callsLocal[0][0].content, /如果工具已经把内容直接发给了对方/)
 })
 
 test("subagent: 同一注册表按调用方生成描述和参数，执行时复查分配", async () => {
@@ -285,7 +285,7 @@ test("subagent: 每个子代理使用自己的轮次上限", async () => {
   const res = await tools.tools.get("subagent").execute({ name: "limited", task: "跑一下" }, ctx)
 
   assert.match(res, /^完成/)
-  assert.match(res, /子代理达到思考轮次上限/)
+  assert.match(res, /子代理达到工具轮次上限/)
   assert.equal(toolCalls, 10)
   assert.equal(chats, 11)
 })

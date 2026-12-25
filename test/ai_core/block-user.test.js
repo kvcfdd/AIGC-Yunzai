@@ -50,7 +50,7 @@ test("block_user: 重复操作、非法动作与渐进式注册", async () => {
   assert.match((await registry.execute("block_user", { action: "block" }, ctx)).result, /已在屏蔽列表/)
   assert.match((await registry.execute("block_user", { action: "unblock" }, ctx)).result, /已解除屏蔽/)
   assert.match((await registry.execute("block_user", { action: "unblock" }, ctx)).result, /未被屏蔽/)
-  assert.match((await registry.execute("block_user", { action: "nope" }, ctx)).error, /action must be/)
+  assert.match((await registry.execute("block_user", { action: "nope" }, ctx)).error, /action 必须是/)
   assert.match((await registry.execute("block_user", { action: "block", user_id: "999" }, ctx)).error, /bot 自身/)
 
   assert.equal(registry.tools.has("block_user"), true)

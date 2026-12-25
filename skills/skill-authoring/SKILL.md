@@ -1,62 +1,62 @@
 ---
 name: skill-authoring
-description: Create or update self-authored skills under data/skills; use when adding or fixing a skill.
+description: 在 data/skills 下创建或修改用户技能，新增或修复技能时使用；create or update self-authored skills.
 allowed-tools: read write edit glob grep skill
 ---
 
-# Skill authoring
+# 技能编写
 
-Write self-authored skills to `data/skills/<name>/SKILL.md`. A skill with the same `name` overrides a built-in or plugin skill; plugin skill directories are read-only. A skill is instructions only — it cannot register tools.
+把用户技能写入 `data/skills/<name>/SKILL.md`。同名技能会覆盖内置或插件技能；插件技能目录只读。技能只是操作说明，不能注册工具。
 
-Only `SKILL.md` is required. Optional directories: `scripts/`, `references/`, `assets/`.
+只需要 `SKILL.md`。可选目录：`scripts/`、`references/`、`assets/`。
 
 ## Frontmatter
 
-Must be the first block, delimited by `---`.
+必须位于文件开头，用 `---` 包围。
 
-| Field | Required | Rules |
-|---|---|---|
-| `name` | yes | lowercase letters, digits, `-`; must equal the directory name |
-| `description` | yes | one line: what it does and when to use it; include trigger keywords |
-| `tools` / `allowed-tools` | no | tool names, comma- or space-separated |
+| 字段                      | 必须 | 规则                                           |
+| ------------------------- | ---- | ---------------------------------------------- |
+| `name`                    | 是   | 小写字母、数字和 `-`；必须与目录名一致         |
+| `description`             | 是   | 一行说明：做什么、什么时候使用；包含触发关键词 |
+| `tools` / `allowed-tools` | 否   | 工具名，用逗号或空格分隔                       |
 
-Malformed frontmatter falls back to the directory name and first body line, so always set `name` and `description`.
+frontmatter 格式错误时会回退到目录名与正文首行，所以始终明确填写 `name` 和 `description`。
 
 ```md
 ---
 name: my-skill
-description: Extract data from X and summarize it. Use when the user asks about X.
+description: 从 X 提取数据并汇总，用户询问 X 时使用。
 allowed-tools: read write
 ---
 
-# My skill
+# 我的技能
 
-Steps to follow after activation.
+加载后按以下步骤执行。
 ```
 
-## Body
+## 正文
 
-- Write only what the agent would not already know: project conventions, exact commands and paths, non-obvious edge cases.
-- Prefer short ordered steps and one working example over exhaustive prose.
-- Reference resource files with relative paths and say when to load each; keep them one level deep.
-- Add a gotchas section for mistakes the agent will make without being told.
-- Include verification for fragile or destructive work; state what not to touch and when to ask.
-- The full body loads on activation, so keep it under ~500 lines.
-- Never store secrets, tokens, personal data, or large logs.
+- 只写 Agent 原本不知道的内容：项目约定、确切命令与路径、不明显的情况。
+- 优先使用简短的有序步骤和一个可用示例，避免大段说明。
+- 使用相对路径引用资源文件并说明何时读取；目录只保留一层。
+- 增加常见误区小节，提醒 Agent 容易犯的错误。
+- 对容易出错或破坏性的操作写明验证方式、不能改动的部分以及何时询问用户。
+- 正文会在加载时完整读入，控制在约 500 行以内。
+- 不保存密钥、令牌、个人数据或大段日志。
 
-## Workflow
+## 流程
 
-1. Pick an unused lowercase hyphenated name.
-2. Write `data/skills/<name>/SKILL.md`.
-3. Read it back, then load it with the `skill` tool.
-4. The skill list is cached for 60 seconds, so a new skill may not appear immediately; editing an existing body takes effect at once.
-5. After real use, fold corrections into the gotchas.
+1. 选择未使用的英文小写连字符名称。
+2. 写入 `data/skills/<name>/SKILL.md`。
+3. 读回确认，然后用 `skill` 工具加载。
+4. 技能列表缓存 60 秒，新技能可能不会立即出现；修改已有技能正文会立即生效。
+5. 实际使用后，把修正内容补充到常见误区。
 
-## Anti-patterns
+## 反例
 
-- Vague descriptions such as "helps with tasks" — they never trigger.
-- Restating general knowledge instead of project-specific procedure.
-- Duplicating a built-in skill without adding value.
-- Editing a plugin skill in place instead of overriding it in `data/skills/`.
-- Declaring tools the caller cannot use.
-- Keeping mutable state or generated output inside the skill directory.
+- 描述含糊，如“帮助处理任务”，永远不会被触发。
+- 重复通用知识，而不是项目专属流程。
+- 重复已有内置技能而没有增加价值。
+- 直接修改插件技能，而不是在 `data/skills/` 中覆盖。
+- 声明调用方无法使用的工具。
+- 在技能目录中保存可变状态或生成结果。

@@ -11,6 +11,7 @@ globalThis.segment = { at: () => ({}), record: () => ({}), image: () => ({}), fi
 globalThis.redis = { get: async () => null, set: async () => "OK", del: async () => 1, keys: async () => [] }
 
 const registry = (await import("../../lib/ai_core/tools/index.js")).default
+const { executeToolBatch } = await import("../../lib/ai_core/core/tool-batch.js")
 const master = { event: { isMaster: true } }
 const guest = { event: { isMaster: false } }
 const shellName = process.platform === "win32" ? "pwsh" : "bash"
@@ -59,19 +60,24 @@ test("action tools: 后台媒体加载与网页抓取失败作为工具错误", 
   const loadedFront = await registry.execute("media_load", { source: ["temp/missing.zip"] }, master)
   assert.match(loadedFront.result, /不支持的格式/)
   const fetched = await registry.execute("web_fetch", { url: "not-a-url" }, worker)
-  assert.match(fetched.error, /Invalid URL format/)
+  assert.match(fetched.error, /URL 格式无效/)
   const fetchedFront = await registry.execute("web_fetch", { url: "not-a-url" }, master)
-  assert.match(fetchedFront.result, /Invalid URL format/)
+  assert.match(fetchedFront.result, /URL 格式无效/)
 })
 
-test("action tools: 同一文件的并行编辑串行执行", async () => {
+test("action tools: 同一批次的文件编辑按调用顺序串行执行", async () => {
   const dir = await tempDir()
   const file = path.join(dir, "parallel-edit.txt")
   const lines = Array.from({ length: 20 }, (_, i) => `line_${i}_end`)
   await fs.writeFile(file, lines.join("\n"), "utf8")
   try {
-    const results = await Promise.all(lines.map((line, i) => registry.execute("edit", { file_path: relPath(file), old_string: line, new_string: `changed_${i}_end` }, master)))
-    for (const item of results) assert.equal(item.error, undefined)
+    const calls = lines.map((line, i) => ({
+      id: `edit-${i}`,
+      type: "function",
+      function: { name: "edit", arguments: JSON.stringify({ file_path: relPath(file), old_string: line, new_string: `changed_${i}_end` }) },
+    }))
+    const results = await executeToolBatch(calls, registry, master)
+    for (const item of results) assert.equal(item.is_error, false, item.content)
     const content = await fs.readFile(file, "utf8")
     for (let i = 0; i < lines.length; i++) assert.match(content, new RegExp(`changed_${i}_end`))
   } finally {

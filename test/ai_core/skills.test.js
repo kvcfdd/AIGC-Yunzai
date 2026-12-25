@@ -112,6 +112,6 @@ test("skills: 内置 skills 目录包含作者技能", async () => {
   assert.deepEqual(list.map(s => s.name).sort(), ["skill-authoring"])
 
   const detail = await store.get("skill-authoring")
-  assert.match(detail.content, /Skill authoring/)
+  assert.match(detail.content, /技能编写/)
   assert.match(detail.content, /Frontmatter/)
 })

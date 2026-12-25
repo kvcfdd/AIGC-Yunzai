@@ -13,7 +13,7 @@ test("ToolRegistry: 注册、导出定义、执行与异常", async () => {
 
   assert.equal(r.getDefinitions()[0].function.name, "read")
   assert.deepEqual(await r.execute("read", { name: "a" }), { name: "read", result: "hi a" })
-  assert.equal((await r.execute("missing", {})).error, "Unknown tool: missing")
+  assert.equal((await r.execute("missing", {})).error, "未知工具：missing")
 
   r.register({
     name: "bad",
@@ -193,7 +193,7 @@ test("ToolRegistry: enabled 开关", async () => {
   let on = false
   r.register({ name: "media", execute: async () => "ok" }, { enabled: () => on })
   assert.equal(r.getDefinitions().length, 0)
-  assert.equal((await r.execute("media", {})).error, "Tool media 未开启")
+  assert.equal((await r.execute("media", {})).error, "工具 media 未开启")
   on = true
   assert.equal(r.getDefinitions().length, 1)
   assert.deepEqual(await r.execute("media", {}), { name: "media", result: "ok" })

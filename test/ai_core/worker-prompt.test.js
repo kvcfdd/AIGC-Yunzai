@@ -35,11 +35,13 @@ test("worker prompt: 前台没有文件工具时不注入工作区提示", async
 })
 
 test("worker prompt: 实时状态包含当前会话后台任务并转义目标", async () => {
-  const worker = { listForSession: () => [{ task_id: "t1", status: "running", prompt: "<script>alert(1)</script>", updated_at: Date.now() }] }
+  const worker = { listForSession: () => [{ task_id: "t1", status: "running", prompt: "<script>alert(1)</script>", progress: "进度 1/2，当前：检查配置", result_summary: "已找到线索", updated_at: Date.now() }] }
   const runtime = await makeBuilder({ worker }).buildRuntimeContext(false)
   assert.match(runtime, /<worker_tasks untrusted="true">/)
-  assert.match(runtime, /<task id="t1" status="running"/)
-  assert.match(runtime, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
+  assert.match(runtime, /<task id="t1" status="执行中"/)
+  assert.match(runtime, /任务：&lt;script&gt;alert\(1\)&lt;\/script&gt;/)
+  assert.match(runtime, /进度：1\/2，当前：检查配置/)
+  assert.match(runtime, /结果：已找到线索/)
   assert.doesNotMatch(runtime, /<script>/)
 })
 
@@ -81,7 +83,7 @@ test("worker prompt: 系统提示词只含稳定的执行规则", async () => {
   assert.doesNotMatch(prompt, /t1|排查配置报错/, "任务信息不进入系统提示词")
   assert.doesNotMatch(prompt, /文件放置/, "没有写入工具时不提示临时目录")
   assert.match(prompt, /`<context_summary>`、`<tool_call_summary>`/)
-  assert.match(prompt, /`<status_bar>` 是宿主附加的轮次状态与上限提示/)
+  assert.match(prompt, /`<status_bar>` 是系统附加的工具轮次与上限提示/)
   assert.match(prompt, /“任务目标：”“用户补充：”前缀的用户消息/)
   assert.match(prompt, /status 填 done[\s\S]*status 填 failed/)
 
@@ -105,6 +107,20 @@ test("worker runtime: 按实际挂载注入工作区与任务信息", () => {
 
   const noWorkspace = buildWorkerRuntimeContext({ task_id: "t0", prompt: "查资料" }, { names: new Set(["web_search"]), capabilities: new Set(), hasSession: false })
   assert.doesNotMatch(noWorkspace, /<workspace_context>/)
+})
+
+test("worker runtime: 计划与工具结果以可读标签注入而不是原始 JSON", () => {
+  const mounted = { names: new Set(["update_plan"]), capabilities: new Set(), hasSession: false }
+  const runtime = buildWorkerRuntimeContext({ task_id: "t1", prompt: "核对配置" }, mounted, {
+    steps: [{ step: "核对", status: "in_progress", evidence: '路径 "a"' }],
+    checks: [{ id: 1, tool: "probe", ok: true }],
+    rounds: 3,
+    lastBatchFailed: false,
+  })
+  assert.match(runtime, /<task_progress untrusted="true">/)
+  assert.match(runtime, /<step name="核对" status="in_progress" evidence="路径 &quot;a&quot;"\/>/)
+  assert.match(runtime, /<check id="1" tool="probe" ok="true"\/>/)
+  assert.doesNotMatch(runtime, /"rounds"/)
 })
 
 test("worker runtime: 普通用户任务同样不继承会话权限", () => {

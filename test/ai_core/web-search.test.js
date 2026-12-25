@@ -4,9 +4,9 @@ import { parseSearchArgs, mergeSearchResults, formatSearchOutput, resolveSearchO
 
 test("web_search: queries 校验与去重", () => {
   assert.deepEqual(parseSearchArgs({ queries: [" a ", "b", "a"] }), ["a", "b"])
-  assert.throws(() => parseSearchArgs({ queries: [] }), /at least one query/)
-  assert.throws(() => parseSearchArgs({ queries: ["a", "b", "c", "d", "e"] }), /at most 4 queries/)
-  assert.throws(() => parseSearchArgs({ queries: ["a", "  "] }), /non-empty string/)
+  assert.throws(() => parseSearchArgs({ queries: [] }), /queries 不能为空/)
+  assert.throws(() => parseSearchArgs({ queries: ["a", "b", "c", "d", "e"] }), /queries 最多 4 个/)
+  assert.throws(() => parseSearchArgs({ queries: ["a", "  "] }), /每个 query 必须是非空字符串/)
 })
 
 test("web_search: 多查询按排名轮询并去重", () => {

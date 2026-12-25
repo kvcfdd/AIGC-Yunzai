@@ -280,7 +280,8 @@ test("runToolLoop: 子代理从剩余 5 轮开始提示，后续请求保留此�
   }
   const tools = { getDefinitions: () => [], execute: async name => ({ name, result: "ok" }) }
   await runToolLoop({ ...base, channel: "subagent", maxRounds: 15, provider, tools, toolServices: services(provider, tools) })
-  assert.ok(requests[9].every(status => status === undefined))
+  assert.match(requests[1][0], /1\/15.*剩余轮次: 14[\s\S]*每轮可并行调用多个工具/)
+  assert.ok(requests[9].slice(1).every(status => status === undefined))
   assert.match(requests[10].at(-1), /10\/15.*剩余轮次: 5/)
   assert.deepEqual(requests[11].slice(0, -1), requests[10])
   assert.match(requests[11].at(-1), /11\/15.*剩余轮次: 4/)
@@ -299,8 +300,9 @@ test("runToolLoop: 最后一轮提示进入工具状态栏而不是工具内容"
   const r = await runToolLoop({ ...base, provider, tools, toolServices: services(provider, tools), maxRounds: 2 })
   const toolMessages = r.localPending.filter(m => m.role === "tool")
   assert.equal(toolMessages.length, 2)
-  assert.match(toolMessages[0][STATUS_BAR], /剩余轮次: 1/)
-  assert.match(toolMessages[1][STATUS_BAR], /你已达到最大思考轮次/)
+  assert.match(toolMessages[0][STATUS_BAR], /剩余轮次: 1[\s\S]*每轮可并行调用多个工具/)
+  assert.match(toolMessages[1][STATUS_BAR], /你已达到最大工具轮次/)
+  assert.doesNotMatch(toolMessages[1][STATUS_BAR], /每轮可并行调用多个工具/)
   assert.doesNotMatch(toolMessages[1].content, /你已达到最大/)
   assert.doesNotMatch(JSON.stringify(toolMessages), /status_bar|剩余轮次/)
 })
@@ -315,14 +317,19 @@ test("toolRoundStatusBar: 次数显示规则与末轮提示", () => {
   ]) {
     const status = remaining => toolRoundStatusBar(channel, max - remaining - 1, max)
     assert.equal(status(threshold + 1), "")
+    assert.match(toolRoundStatusBar(channel, 0, max), new RegExp(`1/${max}，剩余轮次: ${max - 1}[\\s\\S]*每轮可并行调用多个工具`))
     for (let remaining = threshold; remaining > 0; remaining--) {
       const bar = status(remaining)
       assert.ok(bar.includes(`${max - remaining}/${max}，剩余轮次: ${remaining}`))
       assert.doesNotMatch(bar, /你已达到/)
     }
-    assert.match(status(0), /剩余轮次: 0[\s\S]*你已达到最大思考轮次/)
+    assert.match(status(0), /剩余轮次: 0[\s\S]*你已达到最大工具轮次/)
     assert.match(status(0), action)
+    assert.doesNotMatch(status(0), /每轮可并行调用多个工具/)
   }
+  const firstAlsoFinal = toolRoundStatusBar("main", 0, 1)
+  assert.match(firstAlsoFinal, /你已达到最大工具轮次/)
+  assert.doesNotMatch(firstAlsoFinal, /每轮可并行调用多个工具/)
 })
 
 test("context window: 归档提示只在挂载 memory_search 时引导检索", async () => {
