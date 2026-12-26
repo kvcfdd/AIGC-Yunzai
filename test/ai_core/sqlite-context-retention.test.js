@@ -52,14 +52,16 @@ test("sqlite 同一事务提交历史与上下文，缓存写入失败只回滚�
     store.contextRows(sid).map(row => row.content),
     ["问题", "第一轮"],
   )
-  await memory.saveContextHistory("s", "sqlite", first, "已有摘要")
+  await memory.saveContextHistory("s", "sqlite", first, "已有摘要", 120)
+  assert.equal(store.contextTokens(sid), 120)
   db.exec("CREATE TEMP TRIGGER reject_context BEFORE INSERT ON aigc_context WHEN NEW.content = '第二轮' BEGIN SELECT RAISE(ABORT, 'context unavailable'); END")
   const next = [
     { role: "user", content: "追问" },
     { role: "assistant", content: "第二轮" },
   ]
-  const result = await memory.appendRound(sid, next, { contextMsgs: [...next] })
+  const result = await memory.appendRound(sid, next, { contextMsgs: [...next], contextTokens: 240 })
   assert.deepEqual(result, { turn: 2, contextAppendFailed: true })
+  assert.equal(store.contextTokens(sid), 0)
   assert.deepEqual(
     store.contextRows(sid).map(row => row.content),
     ["已有摘要"],
@@ -88,6 +90,8 @@ test("sqlite context retention removes expired turns but keeps recent context", 
   insertContext.run("s", "u", 0, "summary", "archived", 0)
   insertContext.run("s", "u", 1, "user", "old context", now - 40 * 86400000)
   insertContext.run("s", "u", 2, "user", "recent context", now)
+  db.exec("UPDATE aigc_context SET context_tokens=200 WHERE turn=2")
+  assert.equal(store.contextTokens(sid), 200)
 
   await store.deleteTurnsBeforeChunked(now - 30 * 86400000)
   await store.clearOrphanContextChunked()
@@ -99,6 +103,7 @@ test("sqlite context retention removes expired turns but keeps recent context", 
     ["recent context"],
   )
   assert.equal(rows[0].created_at, now)
+  assert.equal(store.contextTokens(sid), 0)
   db.close()
 })
 

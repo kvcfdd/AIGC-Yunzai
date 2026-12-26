@@ -10,7 +10,7 @@ globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
 const sid = { self_id: "9", user_id: "1" }
 
-test("记忆归属按三个来源的最近更新时间去重分页，只统计本页", t => {
+test("记忆归属按三个来源去重并完整返回，显式分页按最近更新时间排序", t => {
   const database = new Database(":memory:")
   t.after(() => database.close())
   const now = Date.now()
@@ -31,7 +31,7 @@ test("记忆归属按三个来源的最近更新时间去重分页，只统计�
     rememberRecent(database, { ...sid, user_id }, 1, [{ role: "user", content: "周末活动安排" }], time)
   }
 
-  const first = memory.getOverview(database)
+  const first = memory.getOverview(database, { limit: 20 })
   assert.equal(first.hasMore, true)
   assert.equal(first.ownerKeys.length, 20)
   assert.deepEqual(first.ownerKeys.slice(0, 5), ["9:user:1", "9:user:近期", "9:user:故事", "8:user:1", "9:group:1"])
@@ -47,9 +47,14 @@ test("记忆归属按三个来源的最近更新时间去重分页，只统计�
   )
   assert.equal(last.storyOwners.length + last.recentOwners.length, 0)
   assert.equal(new Set([...first.ownerKeys, ...last.ownerKeys]).size, 26)
-  const all = memory.getOverview(database, { limit: 30 })
+  const all = memory.getOverview(database)
   assert.equal(all.hasMore, false)
-  assert.equal(all.ownerKeys.length, 26)
+  assert.deepEqual(all.ownerKeys, [...first.ownerKeys, ...last.ownerKeys])
+  assert.equal(all.noteOwners.length, 24)
+  assert.equal(all.storyOwners[0].days, 1)
+  assert.equal(all.storyOwners[0].first_day, "2026-12-25")
+  assert.equal(all.storyOwners[0].last_day, "2026-12-25")
+  assert.equal(all.recentOwners[0].recent, 1)
   const added = addNote(database, { selfId: "9", scope: "user", ownerId: "新", content: "新增便签" })
   database.prepare("UPDATE aigc_memory_note SET updated_at=? WHERE id=?").run(now + 1000, added.id)
   assert.deepEqual(memory.getOverview(database, { cursor: first.nextCursor }).ownerKeys, last.ownerKeys)

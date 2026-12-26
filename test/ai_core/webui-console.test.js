@@ -104,7 +104,7 @@ test("个人会话只投影窗口、摘要和分页历史，运行中或有新�
   initSchema(db)
   const insert = db.prepare("INSERT INTO aigc_message(self_id,user_id,turn,role,content,created_at) VALUES ('9','1',?,'user','内容',?)")
   for (let n = 1; n <= 31; n++) insert.run(n, n)
-  db.prepare("INSERT INTO aigc_context VALUES ('9','1',1,0,'summary','摘要','{}',1),('9','1',31,0,'tool','工具结果',?,31)").run('{"name":"read","data":"secret"}')
+  db.prepare("INSERT INTO aigc_context(self_id,user_id,turn,seq,role,content,payload,created_at) VALUES ('9','1',1,0,'summary','摘要','{}',1),('9','1',31,0,'tool','工具结果',?,31)").run('{"name":"read","data":"secret"}')
   let cleared
   const ai = {
     config,
@@ -137,21 +137,29 @@ test("个人会话只投影窗口、摘要和分页历史，运行中或有新�
   assert.deepEqual(cleared, ["9", "1"])
 })
 
-test("个人会话列表默认只返回最近 20 个，可继续加载更早会话", t => {
+test("个人会话目录覆盖全部账号，切换时只返回选中会话的详情", t => {
   const db = open(t)
   initSchema(db)
   const insert = db.prepare("INSERT INTO aigc_message(self_id,user_id,turn,role,content,created_at) VALUES ('9',?,1,'user','内容',?)")
-  for (let n = 0; n < 25; n++) insert.run("u" + n, n + 1)
+  for (let n = 0; n < 1005; n++) insert.run("u" + n, n + 1)
+  db.exec("INSERT INTO aigc_context(self_id,user_id,turn,seq,role,content,payload,created_at) VALUES ('9','u2',1,0,'user','窗口','{}',2000), ('8','u2',1,0,'user','另一个机器人','{}',2000)")
   const ai = { config, memory: { getSessionTokens: () => 0 } }
   const first = getAgents(ai, db, "sessions", {})
-  assert.equal(first.tasks.length, 20)
-  assert.equal(first.hasMore, true)
-  assert.equal(first.tasks[0].user_id, "u24")
-  assert.equal(first.tasks[19].user_id, "u5")
-  const more = getAgents(ai, db, "sessions", { limit: 40 })
-  assert.equal(more.tasks.length, 25)
-  assert.equal(more.hasMore, false)
-  assert.equal(more.tasks.at(-1).user_id, "u0")
+  assert.equal(first.tasks.length, 1006)
+  assert.equal(first.hasMore, false)
+  assert.equal(first.tasks[0].messages[0].content, "另一个机器人")
+  assert.equal(first.tasks[1].user_id, "u2")
+  assert.equal(first.tasks[2].user_id, "u1004")
+  assert.equal(first.tasks.at(-1).user_id, "u0")
+  assert.equal(first.tasks.filter(t => t.messages).length, 1)
+  const selected = first.tasks.at(-1).id
+  const detail = getAgents(ai, db, "sessions", { selected, detail: "1", history: "1" })
+  assert.equal(detail.tasks.length, 1)
+  assert.equal(detail.selected, selected)
+  assert.equal(detail.tasks[0].messages[0].content, "内容")
+  assert.throws(() => getAgents(ai, db, "sessions", { selected: "无效", detail: "1" }), /会话无效/)
+  db.exec("DELETE FROM aigc_message WHERE user_id='u0'")
+  assert.deepEqual(getAgents(ai, db, "sessions", { selected, detail: "1" }).tasks, [])
 })
 
 test("窗口和历史按需提取助手的思考文本，排除签名和加密回放内容", t => {
@@ -168,7 +176,7 @@ test("窗口和历史按需提取助手的思考文本，排除签名和加密�
   ]
   for (const [seq, [role, payload]] of records.entries()) {
     const raw = typeof payload === "string" ? payload : JSON.stringify(payload)
-    db.prepare("INSERT INTO aigc_context VALUES ('9','1',1,?,?,?,?,?)").run(seq, role, "正文", raw, seq)
+    db.prepare("INSERT INTO aigc_context(self_id,user_id,turn,seq,role,content,payload,created_at) VALUES ('9','1',1,?,?,?,?,?)").run(seq, role, "正文", raw, seq)
     db.prepare("INSERT INTO aigc_message(self_id,user_id,turn,role,content,payload,created_at) VALUES ('9','1',1,?,?,?,?)").run(role, "正文", raw, seq)
   }
   for (const history of ["0", "1"]) {
@@ -181,7 +189,7 @@ test("窗口和历史按需提取助手的思考文本，排除签名和加密�
   }
 })
 
-test("窗口和历史返回每次工具输入，跨页补查同轮调用，排除模型回放字段", t => {
+test("窗口和历史返回每次工具输入，跨批补查同轮调用，排除模型回放字段", t => {
   const db = open(t)
   initSchema(db)
   const ai = { config, memory: { getSessionTokens: () => 0 } }
@@ -192,7 +200,7 @@ test("窗口和历史返回每次工具输入，跨页补查同轮调用，排�
   ]
   const append = (seq, role, content, payload) => {
     const raw = typeof payload === "string" ? payload : JSON.stringify(payload)
-    db.prepare("INSERT INTO aigc_context VALUES ('9','1',2,?,?,?,?,?)").run(seq, role, content, raw, seq)
+    db.prepare("INSERT INTO aigc_context(self_id,user_id,turn,seq,role,content,payload,created_at) VALUES ('9','1',2,?,?,?,?,?)").run(seq, role, content, raw, seq)
     db.prepare("INSERT INTO aigc_message(self_id,user_id,turn,role,content,payload,created_at) VALUES ('9','1',2,?,?,?,?)").run(role, content, raw, seq)
   }
   append(0, "assistant", "旧记录", "不是 JSON")
@@ -214,6 +222,7 @@ test("窗口和历史返回每次工具输入，跨页补查同轮调用，排�
     assert.doesNotMatch(JSON.stringify(messages), /secret|signature|reasoning_content|payload/)
   }
   for (let i = 5; i < 32; i++) append(i, "assistant", "后续", {})
+  const cursors = []
   for (const history of ["0", "1"]) {
     const page = read(history)
     assert.equal(page.length, 30)
@@ -222,6 +231,19 @@ test("窗口和历史返回每次工具输入，跨页补查同轮调用，排�
       [calls[1].function.arguments, calls[0].function.arguments, calls[2].function.arguments],
     )
     assert.equal(read(history, 30).at(-1).calls.length, 3)
+    const { selected, tasks } = getAgents(ai, db, "sessions", { history })
+    cursors.push({ history, selected, before: tasks[0].nextCursor })
+  }
+  append(32, "assistant", "查看期间新增", {})
+  for (const query of cursors) {
+    const older = getAgents(ai, db, "sessions", query).tasks[0]
+    assert.deepEqual(
+      older.messages.map(m => m.content),
+      ["旧记录", "并行读取"],
+    )
+    assert.equal(older.nextCursor, null)
+    assert.equal(older.lastId, undefined)
+    assert.throws(() => getAgents(ai, db, "sessions", { ...query, before: "2:abc" }), /消息位置无效/)
   }
 })
 
@@ -272,6 +294,28 @@ test("技能只能写回已有用户文件，拒绝名称变化、旧草稿和�
   await save(user, "已更新")
   await assert.rejects(save(user, "旧版本"), { status: 409 })
   assert.equal((await list())[1].content, "已更新")
+})
+
+test("MCP 工具详情按需读取完整注册定义，校验服务版本、工具归属和当前来源", () => {
+  const registry = new ToolRegistry()
+  const servers = [{ name: "demo", url: "https://example.invalid", headers: { authorization: "secret" } }, { name: "demo_web" }]
+  const mcp = new McpManager({ registry, getServers: () => servers })
+  const description = "详细说明".repeat(300) + "\n检查\u200b末尾"
+  const inputSchema = { type: "object", properties: { q: { type: "string", description: "参数中的 <指令>", examples: ["示例"] } }, required: ["q"] }
+  mcp._applyTools({}, "demo", [{ name: "web_search", description, inputSchema }], 100)
+  const read = query => getAgents({ mcp }, null, "mcp", query)
+  const [first, second] = read({}).tasks
+  assert.doesNotMatch(JSON.stringify(first), /secret|详细说明|inputSchema/)
+  const query = { selected: first.id, revision: first.revision, tool: first.tools[0] }
+  assert.deepEqual(read(query), { tool: { name: "mcp_demo_web_search", description, inputSchema } })
+  assert.throws(() => read({ ...query, revision: "stale" }), { status: 409 })
+  assert.throws(() => read({ ...query, selected: second.id, revision: second.revision }), { status: 404 })
+  mcp._applyTools({}, "demo_web", [{ name: "search" }], 100)
+  assert.throws(() => read(query), { status: 404 })
+  const other = { ...query, selected: second.id, revision: second.revision }
+  assert.deepEqual(read(other).tool, { name: query.tool, description: "", inputSchema: { type: "object", properties: {} } })
+  mcp._applyTools({}, "demo_web", [], 100)
+  assert.throws(() => read(other), { status: 404 })
 })
 
 test("MCP 重连仅清理所选连接的旧工具，忽略旧连接迟到的刷新", async () => {

@@ -14,6 +14,7 @@ const originals = {
   transaction: store.transaction,
   insertMany: store.insertMany,
   contextRows: store.contextRows,
+  contextTokens: store.contextTokens,
   hasContext: store.hasContext,
   replaceContext: store.replaceContext,
   appendContextMessages: store.appendContextMessages,
@@ -57,6 +58,7 @@ function mockStore() {
     for (const r of records) rows.push({ ...r, id: rows.length + 1 })
   }
   store.contextRows = () => context
+  store.contextTokens = () => context.at(-1)?.context_tokens || 0
   store.hasContext = () => context.length > 0
   store.clearContextMessages = () => {
     context = context.filter(row => row.role === "summary")

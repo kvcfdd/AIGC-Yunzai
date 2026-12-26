@@ -3520,26 +3520,26 @@ font-size:13px;color:var(--text);font-weight:600;
 }
 #dash-results { display: contents }
 .dashboard .card,.kb-page .card,.memory-main .card { margin:0;min-width:0 }
-/* 首屏按阅读顺序出现。切换统计周期只更新数据区，坐标、筛选器和导航保持静止。 */
+/* 首屏按阅读顺序出现，筛选时只重播统计数值和图形，普通刷新轻微淡入。 */
 @media (prefers-reduced-motion: no-preference) {
-  .dash-reveal .dash-kpi, .dash-reveal #dash-results > .dash-grid, .dash-reveal #dash-results > .card {
+  .dash-reveal .dash-kpi, .dash-reveal #dash-results > .dash-grid, .dash-reveal #dash-results > .card, .dash-filtered .dash-kpi-main {
     animation: dash-enter 320ms var(--ease-out) var(--delay, 0ms) backwards;
   }
-  .dash-reveal .dash-kpi:nth-child(2) { --delay: 32ms }
-  .dash-reveal .dash-kpi:nth-child(3) { --delay: 64ms }
-  .dash-reveal .dash-kpi:nth-child(4) { --delay: 96ms }
+  .dash-kpi:nth-child(2) { --delay: 32ms }
+  .dash-kpi:nth-child(3) { --delay: 64ms }
+  .dash-kpi:nth-child(4) { --delay: 96ms }
   .dash-reveal #dash-results > .dash-grid, .dash-reveal #dash-results > .card { --delay: 110ms }
-  .dash-reveal .dash-series, .dash-reveal .dash-spark {
+  :is(.dash-reveal, .dash-filtered) :is(.dash-series, .dash-spark) {
     animation: dash-draw 520ms var(--ease-out) 110ms backwards;
   }
-  .dash-reveal .dash-dots { animation: dash-enter-dots 180ms ease 290ms backwards }
-  .dash-reveal .dash-metric strong { animation: dash-enter-dots 220ms ease }
-  .dash-reveal .dash-stack {
+  :is(.dash-reveal, .dash-filtered) .dash-dots { animation: dash-enter-dots 180ms ease 290ms backwards }
+  .dash-reveal .dash-metric strong, .dash-filtered :is(.geetest-metrics, .cache-numbers, .dash-donut) { animation: dash-enter-dots 220ms ease }
+  :is(.dash-reveal, .dash-filtered) :is(.dash-stack, .cache-bar i) {
     transform-box: fill-box;
     transform-origin: bottom;
-    animation: dash-grow 360ms var(--ease-out) calc(100ms + var(--i) * 7ms) backwards;
+    animation: dash-grow 360ms var(--ease-out) calc(100ms + var(--i, 0) * 7ms) backwards;
   }
-  .dash-reveal .dash-bar i {
+  .dash-reveal .dash-bar i, :is(.dash-reveal, .dash-filtered) .rank-row i b {
     transform-origin: left;
     animation: dash-fill 540ms var(--ease-out) 100ms backwards;
   }
