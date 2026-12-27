@@ -1,7 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import Database from "better-sqlite3"
-import { RUNTIME_CONTEXT } from "../../lib/ai_core/llm/message-builders.js"
+import { RUNTIME_CONTEXT, STATUS_BAR } from "../../lib/ai_core/llm/message-builders.js"
+import { convertMessages as openai } from "../../lib/ai_core/llm/openai/adapter.js"
 import { createWorkerManager } from "../../lib/ai_core/worker/manager.js"
 import "../../lib/ai_core/tools/builtin/UpdatePlanTool.js"
 import registry, { ToolRegistry } from "../../lib/ai_core/tools/tool-registry.js"
@@ -217,11 +218,36 @@ test("失败后暂停提问与更新计划都不能代替核验，成功重查�
   await act("resume", id, "继续")
   const row = await wait(id, "done")
   const env = i => requests[i].find(m => m[RUNTIME_CONTEXT])[RUNTIME_CONTEXT]
+  const latestUpdate = i => requests[i].findLast(m => m[STATUS_BAR])?.[STATUS_BAR] || ""
   assert.match(env(2), /普通工具重新核实/)
   assert.match(requests[4].at(-1).content, /整批成功后才能提交 done/)
-  assert.doesNotMatch(env(5), /普通工具重新核实/)
+  assert.match(latestUpdate(1), /普通工具重新核实/)
+  assert.doesNotMatch(latestUpdate(5), /普通工具重新核实/)
   assert.equal(row.progress.lastBatchFailed, false)
   assert.match(requests[0][0].content, /\d+\. 多步骤任务先单独调用 update_plan/)
+})
+
+test("后台多轮请求保持旧消息与工具定义前缀不变以复用缓存", async t => {
+  const requests = []
+  let calls = 0
+  const { act, wait } = setup(t, async (messages, opts) => {
+    requests.push({ messages: openai(messages), tools: opts?.tools || null })
+    if (++calls < 3) return { tool_calls: [call("probe")] }
+    return finish()
+  })
+  const task = await act("start", null, "缓存前缀")
+  await wait(task.task_id, "done")
+  assert.equal(requests.length, 3)
+  for (let i = 1; i < requests.length; i++) {
+    assert.deepEqual(requests[i].messages.slice(0, requests[i - 1].messages.length), requests[i - 1].messages)
+    assert.deepEqual(requests[i].tools, requests[i - 1].tools)
+  }
+  assert.doesNotMatch(JSON.stringify(requests[0].messages), /<task_progress/)
+  const toolText = requests[1].messages
+    .at(-1)
+    .content.map(part => part.text)
+    .join("\n")
+  assert.match(toolText, /<task_progress[\s\S]*<check id="1" tool="probe" ok="true"\/>/)
 })
 
 test("后台提交时超过窗口仍立即交付，续聊才压缩已保存的上下文", async t => {

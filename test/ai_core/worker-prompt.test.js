@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import Database from "better-sqlite3"
 import { SystemPromptBuilder } from "../../lib/ai_core/perception/system-prompt.js"
 import { frontToolPolicy, workerToolPolicy } from "../../lib/ai_core/tools/tool-policy.js"
-import { buildWorkerPrompt, buildWorkerRuntimeContext } from "../../lib/ai_core/worker/prompt.js"
+import { buildWorkerPrompt, buildWorkerRuntimeContext, buildWorkerRuntimeUpdate } from "../../lib/ai_core/worker/prompt.js"
 
 globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 globalThis.Bot = { bots: { 9: { nickname: "bot" } } }
@@ -121,6 +121,21 @@ test("worker runtime: 计划与工具结果以可读标签注入而不是原始 
   assert.match(runtime, /<step name="核对" status="in_progress" evidence="路径 &quot;a&quot;"\/>/)
   assert.match(runtime, /<check id="1" tool="probe" ok="true"\/>/)
   assert.doesNotMatch(runtime, /"rounds"/)
+})
+
+test("worker runtime: 动态更新只携带计划与回执，不重复任务说明", () => {
+  assert.equal(buildWorkerRuntimeUpdate({}), "")
+  const update = buildWorkerRuntimeUpdate({
+    steps: [{ step: "核对", status: "in_progress" }],
+    checks: [{ id: 1, tool: "probe", ok: false }],
+    lastBatchFailed: true,
+  })
+  assert.match(update, /^<task_runtime>/)
+  assert.match(update, /普通工具重新核实/)
+  assert.match(update, /<step name="核对" status="in_progress"\/>/)
+  assert.match(update, /<check id="1" tool="probe" ok="false"\/>/)
+  assert.match(update, /<current_time>/)
+  assert.doesNotMatch(update, /<task_context|<task>/)
 })
 
 test("worker runtime: 普通用户任务同样不继承会话权限", () => {
