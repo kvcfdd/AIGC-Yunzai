@@ -254,6 +254,7 @@ worker:
     - bash
     - web_search
     - web_fetch
+    - browser
     - media_load
   # 后台技能：勾选后后台可加载，并自动挂载 skill 工具
   skills: []

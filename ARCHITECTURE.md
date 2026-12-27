@@ -354,6 +354,7 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 
 - 所有任务经 `browser.runTask()` 进入统一并发队列；
 - 并发上限、任务计数重启与空闲回收由 `renderer.yaml` 的 `browser` 段控制；
+- `newSessionContext()` 为多步操作创建独立上下文。按任务次数触发的重启等到最后一个此类上下文关闭后执行，空闲回收仍按配置生效。
 - `getBrowser()` 在任务上下文外会直接抛错，防止绕过队列；
 - 任务回调内再次 `runTask()` 会直接执行，避免自锁。
 
@@ -473,7 +474,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 `core/tool-loop.js` 是 Agent 的核心循环：
 
-- 调模型；返回 `tool_calls` 时同批执行并按调用顺序回传，带 `workspace_write` 能力的写入工具串行，其余工具并发；一次回复调用多个工具只计一轮；返回文本则结束本轮。
+- 调模型；返回 `tool_calls` 时同批执行并按调用顺序回传。工作区写入与同一浏览器的操作各自串行，其余工具并发。一次回复调用多个工具只计一轮，返回文本则结束本轮。
 - 有最大思考轮次上限，用尽后额外执行一次强制纯文本回复，与普通请求共用压缩、用量统计与输出清洗。
 - 首批工具的最后一条结果附带头轮状态栏，提示可并行调用多个工具；前台、旁听和后台从剩余 10 轮开始提示，子代理从剩余 5 轮开始提示，达到阈值后每批工具的最后一条结果都附带轮次状态栏。剩余 0 轮时提示结束工具调用并给出最终回复，不再附带并行提示。
 - 发给 API 的请求副本、写入实际上下文的 `localPending` 与供本轮总结和历史落盘的 `fullPending` 分开维护；上下文压缩只改写 `localPending`，`fullPending` 保留原始工具链。
@@ -530,7 +531,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - **挂载即提示**：`mountedTools()` 与实际函数定义共用同一可见性判断，汇总工具名、能力与会话标记；`tools/prompt-hints.js` 按能力生成提示，前台、子代理与后台共用，未挂载的工具不产生对应提示。
 - **触发方式不改结构**：系统提示词与工具函数定义只由配置与挂载集合决定，旁听、注入与普通前台轮保持一致以复用缓存前缀；触发差异由工具执行层拦截。
 - **来源与后台边界**：后台任务及其子代理均拒绝插件和会话工具。后台子代理按自身工具清单挂载无状态工具，不要求父任务也勾选；技能仍由子代理自己的清单决定。
-- **写入串行**：带 `workspace_write` 能力的工具在同批内按调用顺序串行执行，其余工具保持并发。
+- **操作顺序**：带 `workspace_write` 能力的工具由批次执行器按顺序调用，`browser` 在工具内部按页面操作顺序排队。两条队列互相独立。
 - `requiresSession` 标记依赖当前会话对象的工具，例如媒体、互动、群管理、记忆、用户信息、拉黑、定时任务与插件命令；这些工具不会下发给后台，执行层也会拒绝，WebUI 后台工具列表隐藏。
 - `requiresWorker` 标记仅后台任务可用的工具，当前为 `worker_finish`、`request_input` 与 `update_plan`；前台与子代理的挂载集合直接过滤，执行层也会拒绝。
 - 工具执行上下文由 `tool-context.js` 注入配置、数据库与记忆、LLM、工具、调度、技能、Redis、日志、Bot、附件与注入器等服务，工具通过上下文获取依赖而不是各自持有全局状态。
@@ -539,7 +540,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - 文件系统：`read`、`write`、`edit`、`glob`、`grep`；
 - Shell：按平台注册 `pwsh` 或 `bash`，仅 bot_owner 可执行；
-- Web：`web_search`、`web_fetch`；
+- 网页检索与操作包括 `web_search`、`web_fetch` 和 `browser`。
 - 媒体工具 `media` 依赖会话，负责加载与发送。`media_load` 负责加载媒体供模型理解，后台还可用它登记普通文件。
 - 表情包：`sticker_list` 列出 `data/sticker` 中的表情文件，支持关键词筛选；
 - Agent 元能力：技能加载、子代理调用、插件命令、记忆检索与原文回查、记忆更新、知识库检索、定时任务；
@@ -547,11 +548,19 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - 宿主操作：用户信息、互动、拉黑、群成员管理、群名片、群公告、消息撤回；
 - MCP：外部服务器工具。
 
+`browser` 通过 `browser.runTask()` 使用共享 Chromium。每次 `runToolLoop` 通过 `toolState` 创建本次循环的浏览器会话，同一循环内保留页面和登录状态。正常结束的前台会话与主循环派发的同步子代理会话在循环结束后保留 15 分钟，按会话与子代理名续用，最多缓存 8 份；显式 `close`、会话归属变化、暂停、取消、异常退出与清理会话都会关闭页面，其余身份在循环结束时关闭。
+
+- `open` 打开公网 HTTP(S) 页面，返回带元素编号的可访问性快照。用最新的 `ref` 点击、悬停、填写、按键或选择选项，支持滚动、等待文本、后退、列出与切换标签页。`snapshot` 支持按偏移量续读，`screenshot` 返回视口 PNG，沿用工具媒体与附件登记流程。
+- 浏览器上下文离线运行，公网资源由宿主逐次检查地址并转发，禁止内网、WebSocket 与 Service Worker。网页自行发起的下载会被取消，`download` 动作只接收当前点击触发的首个下载并登记为附件；`upload` 可从当前会话已授权附件或具备 `read` 权限时的 `temp/` 文件读取字节后提交。每个上下文最多 8 个标签页，单项资源上限 10 MB。
+- `browser` 的公网页面始终启用广告过滤。`tools/browser-adblock.js` 按发起站点、资源类型与例外规则拦截广告和追踪请求，保留主文档导航。每份文档启动时注入内置脚本，隐藏广告位并清理动态广告弹窗。主页面快照和截图前按订阅匹配隐藏选择器，禁止执行订阅脚本。
+- EasyList、EasyList China 和 EasyPrivacy 缓存在 `data/aigc/browser/`。首次打开公网浏览器时按需加载，缓存满一天后在新建公网上下文时检查更新。订阅更新失败时沿用缓存与内置规则。本地预览、`web_fetch` 和其他渲染任务不加载这些规则。
+- 具备 `read` 权限时可用 `open.file_path` 预览 `temp/` 下的 HTML。预览只提供入口目录内的静态资源，禁止联网。场景实现 `window.render(t)` 时可用 `screenshot.time` 按秒定位并截图。
+
 `plugin_command` 以当前用户身份复制事件执行插件命令，复用正常规则匹配与权限检查，跳过冷却与消息统计；插件文本回复拦截给模型，图片等非文本内容正常发送，其中图片转为模型可读内容回传；同时上报 GSUID 并按 `msg_id` 限时等待早柚回包；本地执行超时后返回已产生内容，无内容时提示仍在执行；该命令跳过 AIGC 兜底避免递归。
 
 权限与边界：
 
-- 前台 `pwsh`、`bash`、`write`、`edit` 仅 bot_owner 可执行；后台作为内部执行器按 `worker.tools` 配置执行，不继承会话权限。
+- 前台及其子代理的 `pwsh`、`bash`、`write`、`edit` 和 `browser` 仅 bot_owner 可执行。后台作为内部执行器按 `worker.tools` 配置执行，不继承会话权限。
 - 非 bot_owner 只能读取和搜索允许目录内的内容，目录包括 `data/aigc/chat`、`data/aigc/tmp`、`temp`、`skills`、`data/skills`、`logs`、`plugins/miao-plugin/resources` 与插件技能目录。
 - 路径解析拒绝越界与直接操作项目根目录；写入使用文件锁与原子替换；工具参数由各工具自行校验。
 - 工具结果统一规范化，媒体字段与文本分离。
@@ -765,7 +774,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - **浏览器单例**：禁止直接启动 Chromium，所有渲染必须经过 `browser.runTask()` 并自行关闭 context。
 - **宿主与游戏插件源码耦合**：miao 与 genshin 的目录、import map、资源路径和模型导入是硬依赖。
 - **更新会覆盖工作区**：更新命令、强制更新与维护任务可能执行 `git reset --hard`，插件目录中的未提交修改有丢失风险。
-- **AI 权限边界**：前台 Shell 与 `write`、`edit` 仅 bot_owner 可用，非 bot_owner 只能读取和搜索允许目录；后台任务派发默认仅 bot_owner，`worker.allow_others` 可放开；后台作为内部执行器不继承会话权限，按 `worker.tools` 执行；工具结果与历史消息按不可信数据处理。
+- **AI 权限边界**。前台及其子代理的 Shell、`write`、`edit` 和 `browser` 仅 bot_owner 可用，非 bot_owner 只能读取和搜索允许目录。后台任务派发默认仅 bot_owner，`worker.allow_others` 可放开。后台作为内部执行器不继承会话权限，按 `worker.tools` 执行。工具结果与历史消息按不可信数据处理。
 - **工具策略是执行边界**：配置项与函数定义只影响可见性；`ToolRegistry.execute` 必须按当前 `toolPolicy`、工具来源与会话或后台标记拒绝未授权工具。
 - **能力型提示跟随挂载**：提示词按 `mountedTools()` 的工具与能力生成，与实际函数定义使用同一可见性判断；未挂载工具不产生对应提示。
 - **后台任务不污染主会话**：worker 使用独立的 memory adapter 与 `messages_json`；任务绑定创建会话；结果投递不阻塞前台调度。
