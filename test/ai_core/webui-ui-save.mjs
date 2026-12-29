@@ -57,8 +57,15 @@ const check = (condition, message) => {
 const { default: browser } = await import("../../lib/renderer/browser.js")
 const aigcFile = path.join(dir, "config/config/aigc.yaml")
 const read = () => fs.readFileSync(aigcFile, "utf8")
+// 模拟升级后新增的三级字段和已删除的语音白名单。
+const defaultsFile = path.join(dir, "config/default_config/aigc.yaml")
+const defaults = YAML.parseDocument(fs.readFileSync(defaultsFile, "utf8"))
+defaults.setIn(["knowledge", "rerank", "new_option"], 7)
+defaults.deleteIn(["voice", "qq_whitelist"])
+fs.writeFileSync(defaultsFile, String(defaults))
 // 默认子代理列表为空，准备两条测试记录来检查搜索展开与单项撤销。
 const fixture = YAML.parseDocument(read())
+fixture.setIn(["voice", "qq_whitelist"], [12345])
 fixture.set("subagents", [
   { name: "one", prompt: "第一条", context_window_k: 700 },
   { name: "two", prompt: "第二条", context_window_k: 350 },
@@ -84,6 +91,14 @@ async function checkEditor(page) {
   await page.waitForSelector("#home-nav.active")
   await page.click('#config-groups [data-name="core:aigc"]')
   await field("enable").waitFor()
+
+  check((await field("voice.qq_whitelist").count()) === 0, "类型提示不会补回已删除的语音白名单")
+  const added = field("knowledge.rerank.new_option").locator("input")
+  check((await added.inputValue()) === "7" && !read().includes("new_option"), "新增嵌套字段展示默认值，读取时不写文件")
+  await added.fill("8")
+  await save()
+  const savedConfig = YAML.parse(read())
+  check(savedConfig.knowledge.rerank.new_option === 8 && savedConfig.voice.qq_whitelist[0] === 12345, "保存新增字段并保留旧配置原值")
 
   await page.keyboard.press("/")
   check(await search.evaluate(el => document.activeElement === el), "斜杠快捷键聚焦字段搜索")

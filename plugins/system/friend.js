@@ -25,9 +25,20 @@ export class friend extends plugin {
 
     const msg = [segment.image(`https://q.qlogo.cn/g?b=qq&s=100&nk=${user_id}`), `\n[通知(${bot_id}) - 添加好友申请]`, `\n申请人账号：${user_id}`, `\n申请人昵称：${nickname || "未知"}`, `\n附加信息：${comment || "无"}`, `\n----------------`]
 
+    let approved = false
     if (willAuto) {
+      await Bot.sleep(3000)
+      try {
+        approved = (await this.e.approve(true)) !== false
+      } catch (err) {
+        logger.error(`[自动同意][添加好友] 失败: ${err}`)
+      }
+    }
+    if (approved) {
+      logger.mark(`[自动同意][添加好友] ${user_id}`)
       msg.push(`\n已自动同意`)
     } else {
+      if (willAuto) msg.push(`\n自动同意失败`)
       msg.push(`\n可发送 #同意好友申请${user_id} 或 #拒绝好友申请${user_id} 进行处理`)
     }
 
@@ -36,12 +47,6 @@ export class friend extends plugin {
     if (cfg.other.noticeFriend !== 0) {
       logger.mark(`[好友申请] ${bot_id} <- ${user_id}${nickname ? `(${nickname})` : ""}`)
       Bot.sendMasterMsg(msg, bot_id, 0)
-    }
-
-    if (willAuto) {
-      logger.mark(`[自动同意][添加好友] ${user_id}`)
-      await Bot.sleep(3000)
-      this.e.approve(true)
     }
   }
 }
@@ -86,7 +91,6 @@ export class friendDeal extends plugin {
     })
     if (ret !== false) {
       this.e.reply(`已同意 ${targetId} 的好友申请`)
-      this.e.bot.request_list = this.e.bot.request_list.filter(r => r !== request)
     } else {
       this.e.reply(`同意好友申请失败，可能已过期`)
     }
@@ -105,7 +109,6 @@ export class friendDeal extends plugin {
     })
     if (ret !== false) {
       this.e.reply(`已拒绝 ${targetId} 的好友申请`)
-      this.e.bot.request_list = this.e.bot.request_list.filter(r => r !== request)
     } else {
       this.e.reply(`拒绝好友申请失败，可能已过期`)
     }

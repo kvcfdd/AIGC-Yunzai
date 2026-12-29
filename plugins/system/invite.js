@@ -30,9 +30,18 @@ export class invite extends plugin {
 
     const msg = [segment.image(`https://p.qlogo.cn/gh/${group_id}/${group_id}/100`), `\n[通知(${bot_id}) - 群邀请]`, `\n群号：${group_id}`, `\n群名：${groupName || "未知"}`, `\n邀请人账号：${user_id}`, `\n邀请人昵称：${nickname || "未知"}`, `\n----------------`]
 
+    let approved = false
     if (willAuto) {
+      try {
+        approved = (await this.e.approve(true)) !== false
+      } catch (err) {
+        logger.error(`[自动同意][邀请加群] 失败: ${err}`)
+      }
+    }
+    if (approved) {
       msg.push(`\n已自动同意`)
     } else {
+      if (willAuto) msg.push(`\n自动同意失败`)
       msg.push(`\n可发送 #同意群邀请${group_id} 或 #拒绝群邀请${group_id} 进行处理`)
     }
 
@@ -44,13 +53,12 @@ export class invite extends plugin {
       Bot.sendMasterMsg(msg, bot_id, 0)
     }
 
-    if (!willAuto) {
+    if (!approved) {
       logger.mark(`[邀请加群]：${groupName}：${group_id}`)
       return
     }
     logger.mark(`[${this.e.isMaster ? "主人" : "自动同意"}邀请加群]：${groupName}：${group_id}`)
-    this.e.approve(true)
-    this.e.bot.pickFriend(this.e.user_id).sendMsg(`已同意加群：${groupName}`)
+    await this.e.bot.pickFriend(user_id).sendMsg(`已同意加群：${groupName}`)
   }
 }
 
@@ -83,7 +91,7 @@ export class inviteDeal extends plugin {
 
   async agreeInvite() {
     const targetId = this.e.msg.match(/^#同意群邀请(\d+)$/)[1]
-    const request = this.e.bot.request_list.find(r => r.request_type === "group" && String(r.group_id) === targetId)
+    const request = this.e.bot.request_list.find(r => r.request_type === "group" && r.sub_type === "invite" && String(r.group_id) === targetId)
     if (!request) {
       this.e.reply(`未找到群 ${targetId} 的待处理群邀请`)
       return
@@ -94,7 +102,6 @@ export class inviteDeal extends plugin {
     })
     if (ret !== false) {
       this.e.reply(`已同意加入群 ${targetId}`)
-      this.e.bot.request_list = this.e.bot.request_list.filter(r => r !== request)
     } else {
       this.e.reply(`同意群邀请失败，可能已过期`)
     }
@@ -102,7 +109,7 @@ export class inviteDeal extends plugin {
 
   async rejectInvite() {
     const targetId = this.e.msg.match(/^#拒绝群邀请(\d+)$/)[1]
-    const request = this.e.bot.request_list.find(r => r.request_type === "group" && String(r.group_id) === targetId)
+    const request = this.e.bot.request_list.find(r => r.request_type === "group" && r.sub_type === "invite" && String(r.group_id) === targetId)
     if (!request) {
       this.e.reply(`未找到群 ${targetId} 的待处理群邀请`)
       return
@@ -113,7 +120,6 @@ export class inviteDeal extends plugin {
     })
     if (ret !== false) {
       this.e.reply(`已拒绝加入群 ${targetId}`)
-      this.e.bot.request_list = this.e.bot.request_list.filter(r => r !== request)
     } else {
       this.e.reply(`拒绝群邀请失败，可能已过期`)
     }

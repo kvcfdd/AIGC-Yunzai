@@ -2,6 +2,21 @@ import cfg from "../../lib/config/config.js"
 import path from "node:path"
 import { ulid } from "ulid"
 
+async function approveRequest(approve, comment) {
+  const result = this.request_type === "friend" ? await this.bot.setFriendAddRequest(this.flag, approve, comment) : await this.bot.setGroupAddRequest(this.flag, approve, comment, this.sub_type)
+  // OneBot 的失败回包也会正常兑现 Promise，只有明确成功才移除待处理申请。
+  const { status, retcode } = result || {}
+  const success = status == null ? retcode === 0 : status === "ok" && (retcode == null || retcode === 0)
+  if (result !== true && !success) {
+    Bot.makeLog("warn", `处理申请失败：${status}，返回码 ${retcode}`, this.self_id)
+    return false
+  }
+  const list = this.bot.request_list
+  const index = list.indexOf(this)
+  if (index >= 0) list.splice(index, 1)
+  return result
+}
+
 Bot.adapter.push(
   new (class OneBotv11Adapter {
     id = "QQ"
@@ -1434,15 +1449,11 @@ Bot.adapter.push(
         case "friend":
           Bot.makeLog("info", `加好友请求：${data.comment}(${data.flag})`, `${data.self_id} <= ${data.user_id}`, true)
           data.sub_type = "add"
-          data.approve = function (approve, remark) {
-            return this.bot.setFriendAddRequest(this.flag, approve, remark)
-          }
+          data.approve = approveRequest
           break
         case "group":
           Bot.makeLog("info", `加群请求：${data.sub_type} ${data.comment}(${data.flag})`, `${data.self_id} <= ${data.group_id}, ${data.user_id}`, true)
-          data.approve = function (approve, reason) {
-            return this.bot.setGroupAddRequest(this.flag, approve, reason, this.sub_type)
-          }
+          data.approve = approveRequest
           break
         default:
           Bot.makeLog("warn", `未知请求：${logger.magenta(data.raw)}`, data.self_id)

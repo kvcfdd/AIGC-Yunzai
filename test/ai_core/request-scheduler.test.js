@@ -68,7 +68,7 @@ test("request-scheduler: 排队输入可通过中止标记感知结束对话", (
   const mark = c.abortMark(e)
   assert.equal(c.abortedSince(e, mark), false)
 
-  // 没有已注册请求时 abort 也要留下标记，覆盖仍在排队的输入
+  // 上一请求已离场时，仍在转码的排队输入也必须感知中止。
   assert.equal(c.abort(e), false)
   assert.equal(c.abortedSince(e, mark), true)
 
@@ -76,6 +76,46 @@ test("request-scheduler: 排队输入可通过中止标记感知结束对话", (
   assert.equal(c.abortedSince(e, later), false)
   c.abortAll()
   assert.equal(c.abortedSince(e, later), true)
+})
+
+test("request-scheduler: 群结束时间按容量和过期清理", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100 })
+  const c = new RequestScheduler()
+  for (let i = 0; i < 1200; i++) {
+    const e = { self_id: "1", user_id: `g${i}` }
+    const controller = new AbortController()
+    c.set(e, { controller, isAmbient: false, injected: false, group_id: `g${i}`, done: Promise.resolve() })
+    c.delete(e, controller)
+  }
+  assert.ok(c.groupFinishedAt.size <= 1000, `群结束记录超过上限：${c.groupFinishedAt.size}`)
+  assert.ok(c.lastFinishedAt("g1199") > 0)
+  t.mock.timers.tick(10 * 60 * 1000 + 1)
+  const e = { self_id: "1", user_id: "2" }
+  const controller = new AbortController()
+  c.set(e, { controller, group_id: "new" })
+  c.delete(e, controller)
+  assert.equal(c.groupFinishedAt.size, 1)
+  assert.equal(c.lastFinishedAt("g1199"), 0)
+})
+
+test("request-scheduler: 旧排队输入的中止状态不受时间、其他用户或新一批排队输入影响", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100 })
+  const c = new RequestScheduler()
+  const e = { self_id: "1", user_id: "2" }
+  const old = c.abortMark(e)
+  c.abort(e)
+  t.mock.timers.tick(3600001)
+  for (let i = 0; i < 6000; i++) c.abort({ self_id: "1", user_id: `u${i}` })
+  assert.equal(c.abortedSince(e, old), true)
+  assert.equal(c.waiting.size, 0)
+  const first = c.abortMark(e)
+  const second = c.abortMark(e)
+  assert.equal(c.abortedSince(e, old), true)
+  c.releaseAbortMark(old)
+  c.releaseAbortMark(first)
+  assert.equal(c.abortedSince(e, second), false)
+  c.releaseAbortMark(second)
+  assert.equal(c.waiting.size, 0)
 })
 
 test("request-scheduler: 中止唤醒原排队者，落盘期间新输入仍等待释放", async () => {

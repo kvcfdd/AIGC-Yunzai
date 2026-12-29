@@ -125,8 +125,11 @@ check(fs.readFileSync(path.join(dataDir, "config.yaml"), "utf8").includes("name:
 const aigc = await call("GET", "/api/config?name=core:aigc")
 check(aigc.status === 200 && aigc.body.config.effective.enable === false, "core config readable")
 check(!!aigc.body.config.comments.enable, "default comments extracted")
-const agents = aigc.body.config.effective.subagents
-check(agents[0].scope === "all" && agents[1].scope === "front" && agents.every(agent => agent.context_window_k === 700), "搜索代理前后台共用，记忆代理仅前台，默认窗口 700k")
+check(aigc.body.config.effective.subagents.length === 0 && aigc.body.config.types.subagents.itemType === "object", "默认子代理列表为空，保留对象列表编辑器")
+const agents = [
+  { name: "one", prompt: "测试一", scope: "all", context_window_k: 700 },
+  { name: "two", prompt: "测试二", scope: "front", context_window_k: 700 },
+]
 check(aigc.body.config.choices["subagents.scope"]?.map(item => item.value).join() === "front,worker,all" && aigc.body.config.limits["subagents.context_window_k"]?.min === 0, "子代理分配选项和窗口范围")
 const saveAgents = subagents => call("PUT", "/api/config", { name: "core:aigc", patch: { subagents } })
 const updated = await saveAgents([
@@ -185,6 +188,7 @@ const single2 = await fetch(`${base}/api/login`, { method: "POST", headers: { "C
 check(single2.status === 401, "one-time key consumed")
 
 server.close()
+process.chdir(repo)
 try {
   fs.rmSync(dir, { recursive: true, force: true })
 } catch {}
