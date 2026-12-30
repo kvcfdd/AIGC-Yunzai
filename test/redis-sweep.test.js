@@ -7,7 +7,7 @@ globalThis.logger = { info() {}, warn() {}, error() {}, debug() {}, mark() {} }
 
 test("sweep 分批清理过期键，且预算为 0 时不做任何工作", () => {
   const client = createClient(":memory:")
-  for (let i = 0; i < 1200; i++) client.set(`sweep:k${i}`, "v", { EX: -1 })
+  for (let i = 0; i < 1200; i++) client.set(`sweep:k${i}`, "v", { PXAT: 1 })
 
   assert.equal(client.sweep(0), 0)
   assert.equal(client.sweep(1000), 1200)
@@ -22,7 +22,7 @@ test("del 批量删除并只统计真实存在的键", () => {
     client.set(`bulk:${i}`, "v")
     keys.push(`bulk:${i}`)
   }
-  client.set("bulk:expired", "v", { EX: -1 })
+  client.set("bulk:expired", "v", { PXAT: 1 })
   keys.push("bulk:expired", "bulk:missing")
 
   assert.equal(client.del(keys), 40)

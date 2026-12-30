@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { registerHooks } from "node:module"
+import { createClient } from "../lib/redis/index.js"
 
 globalThis.logger = { blue: s => s, red: s => s, mark() {}, error() {}, logger: { mark() {} } }
 globalThis.Bot = { adapter: [], makeLog() {}, em() {}, sleep: async () => {}, sendMasterMsg() {}, fsStat: fs.existsSync, String }
@@ -22,10 +23,28 @@ const hooks = registerHooks({
 })
 const { default: Yunzai } = await import("../lib/bot.js")
 const { default: loader } = await import("../lib/plugins/loader.js")
+const { default: cfg } = await import("../lib/config/config.js")
 const { friend, friendDeal } = await import("../plugins/system/friend.js")
 const { invite, inviteDeal } = await import("../plugins/system/invite.js")
 await import("../plugins/adapter/OneBotv11.js")
 hooks.deregister()
+
+test("一条群消息的统计共用一次提交，并保留每个消息段的次数", async t => {
+  const client = createClient(":memory:")
+  globalThis.redis = client
+  cfg.bot.msg_type_count = true
+  t.after(() => {
+    delete cfg.bot.msg_type_count
+    delete globalThis.redis
+    client.close()
+  })
+  const multi = t.mock.method(client, "multi")
+  await loader.count({ self_id: 1, user_id: 2, group_id: 3 }, "receive", [{ type: "image" }, { type: "image" }])
+  assert.equal(multi.mock.callCount(), 1)
+  assert.equal(client.get("Yz:count:receive:image:group:3:total"), "2")
+  assert.equal(client.get("Yz:count:receive:msg:user:2:total"), "1")
+  assert.equal(client.keys("Yz:count:*").length, 32)
+})
 
 for (const isFriend of [true, false]) {
   test(`OneBot ${isFriend ? "好友申请" : "群邀请"}只有确认成功才通知并移除，失败可重试`, async t => {

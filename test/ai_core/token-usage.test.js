@@ -1,8 +1,5 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
 import { recordTokenUsage, runWithUsageContext, currentUsageEvent, tokenUsageKey, formatUsageDate } from "../../lib/ai_core/llm/token-usage.js"
 import { createClient } from "../../lib/redis/index.js"
 
@@ -92,19 +89,16 @@ test("token usage: 无事件/全零/无客户端时不报错", () => {
   assert.equal(client.fields.size, 1)
 })
 
-test("redis: hIncrBy 原子累加", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yunzai-token-"))
-  const client = createClient(path.join(dir, "data.db"))
-  try {
-    assert.equal(client.hIncrBy("k", "input", 5), 5)
-    assert.equal(client.hIncrBy("k", "input", 3), 8)
-    assert.equal(client.hGet("k", "input"), "8")
-  } finally {
-    client.close()
-    try {
-      fs.rmSync(dir, { recursive: true, force: true })
-    } catch {
-      /* 共享 SQLite 连接可能仍持有临时文件 */
-    }
-  }
+test("Redis 原子累加同一次调用的用量，任一字段出错整批回滚", async t => {
+  const client = createClient(":memory:")
+  t.after(() => client.close())
+  const key = tokenUsageKey({ date, channel: "main" })
+  const record = (input, output) => recordTokenUsage({ prompt_tokens: input, completion_tokens: output }, "main", { event: null, client, date })
+  record(5, 2)
+  record(3, 1)
+  assert.deepEqual({ ...client.hGetAll(key) }, { input: "8", output: "3" })
+  client.hSet(key, "output", "无效")
+  record(10, 10)
+  await Promise.resolve()
+  assert.deepEqual({ ...client.hGetAll(key) }, { input: "8", output: "无效" })
 })

@@ -91,6 +91,14 @@ test("worker prompt: 系统提示词只含稳定的执行规则", async () => {
   assert.match(writable, /文件放置[\s\S]*temp\//)
 })
 
+test("worker prompt: 挂载 read 与 media_load 时给出文档读取提示", async () => {
+  const prompt = await buildWorkerPrompt({ skills: { list: async () => [] }, mounted: { names: new Set(["read", "media_load"]), capabilities: new Set(["workspace"]) } })
+  assert.match(prompt, /用 read 的 file_path 传入已授权的 file_ 附件 ID 或文件路径阅读文档/)
+  assert.match(prompt, /用 media_load 按 ID 加载图片、视频或音频/)
+  const noRead = await buildWorkerPrompt({ skills: { list: async () => [] }, mounted: { names: new Set(["media_load"]), capabilities: new Set() } })
+  assert.doesNotMatch(noRead, /用 read 的 file_path/)
+})
+
 test("worker prompt: 配置本地代理时注入 Proxy 行", async () => {
   const prompt = await buildWorkerPrompt({ skills: { list: async () => [] }, config: { aigc: { proxy: "http://127.0.0.1:7890" } } })
   assert.match(prompt, /  Proxy: http:\/\/127\.0\.0\.1:7890/)

@@ -4,6 +4,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { SkillStore } from "../../lib/ai_core/tools/skills/index.js"
+import { docxBuffer } from "./document-fixtures.js"
 
 globalThis.logger = new Proxy(function () {}, { get: () => () => {}, apply: () => {} })
 globalThis.Bot = { gml: new Map(), pickMember: () => null, aigc: { injectMessage() {} } }
@@ -105,6 +106,8 @@ test("action tools: media 非管理员仅允许白名单本地路径", async () 
   assert.deepEqual(def.function.parameters.properties.action.enum, ["load", "send"])
   assert.equal(def.function.parameters.properties.source.type, "array")
   assert.deepEqual(def.function.parameters.properties.type.enum, ["image", "video", "audio", "file"])
+  assert.equal(def.function.parameters.properties.offset, undefined)
+  assert.equal(def.function.parameters.properties.limit, undefined)
 
   const outside = path.join(process.cwd(), "package.json")
   for (const [action, args] of [
@@ -113,6 +116,44 @@ test("action tools: media 非管理员仅允许白名单本地路径", async () 
   ]) {
     const r = await registry.execute("media", args, { event: { isMaster: false, reply: async () => {} } })
     assert.match(r.result, /权限不足/, action)
+  }
+})
+
+test("action tools: media 允许 master 读取工作区外的本地文件", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aigc-media-outside-"))
+  const file = path.join(dir, "note.txt")
+  await fs.writeFile(file, "outside text")
+  try {
+    const r = await registry.execute("media", { action: "load", source: [file], type: "file" }, { event: { isMaster: true }, toolPolicy: { allows: name => name === "media" || name === "read" } })
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result.text, /outside text/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: media 读取文件只返回前 30 行与 8000 字符预览", async () => {
+  const dir = await tempDir()
+  try {
+    const many = path.join(dir, "many.txt")
+    await fs.writeFile(many, Array.from({ length: 40 }, (_, i) => `第${i + 1}行`).join("\n"), "utf8")
+    let r = await registry.execute("media", { action: "load", source: [relPath(many)], type: "file" }, master)
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result.text, /第1行/)
+    assert.match(r.result.text, /第30行/)
+    assert.doesNotMatch(r.result.text, /第31行/)
+    assert.match(r.result.text, /其余内容已省略/)
+
+    const wide = path.join(dir, "wide.txt")
+    await fs.writeFile(wide, "a" + "😀".repeat(4100), "utf8")
+    r = await registry.execute("media", { action: "load", source: [relPath(wide)], type: "file" }, master)
+    assert.equal(r.error, undefined, r.error)
+    const body = r.result.text.split("\n\n...（其余内容已省略）")[0]
+    assert.equal(body.length, 7999)
+    assert.equal(body, body.toWellFormed())
+    assert.match(r.result.text, /其余内容已省略/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
   }
 })
 
@@ -172,6 +213,58 @@ test("action tools: write/read/edit 往返", async () => {
 
     r = await registry.execute("write", { file_path: rel, content: "hello\nyunzai\n" }, master)
     assert.match(r.result, /Updated file/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: read 解析文档并按行分页续读", async () => {
+  const dir = await tempDir()
+  const file = path.join(dir, "库存.docx")
+  const rel = relPath(file)
+  try {
+    await fs.writeFile(file, docxBuffer())
+    let r = await registry.execute("read", { file_path: rel, limit: 2 }, master)
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result, /1: # 库存日报/)
+    assert.match(r.result, /Showing lines 1-2 of 7\. Use offset=3 to continue\./)
+    assert.doesNotMatch(r.result, /3: 正文内容/)
+
+    r = await registry.execute("read", { file_path: rel, offset: 3, limit: 2 }, master)
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result, /3: 正文内容/)
+    assert.match(r.result, /Showing lines 3-4 of 7\. Use offset=5 to continue\./)
+
+    const long = path.join(dir, "长文.docx")
+    await fs.writeFile(long, docxBuffer("开头" + "甲".repeat(2500) + "结尾"))
+    r = await registry.execute("read", { file_path: relPath(long), limit: 10 }, master)
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result, /结尾/)
+    assert.doesNotMatch(r.result, /line truncated/)
+
+    const emoji = path.join(dir, "表情.docx")
+    await fs.writeFile(emoji, docxBuffer("😀".repeat(1200) + "结尾"))
+    r = await registry.execute("read", { file_path: relPath(emoji), limit: 10 }, master)
+    assert.equal(r.error, undefined, r.error)
+    assert.match(r.result, /结尾/)
+    assert.doesNotMatch(r.result, /line truncated|\uFFFD/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("action tools: read 拒绝超大文档时只嗅探文件头", async t => {
+  const dir = await tempDir()
+  const file = path.join(dir, "超大报告")
+  try {
+    await fs.writeFile(file, "%PDF-1.4\n")
+    await fs.truncate(file, 20 * 1024 * 1024 + 1)
+    const readFile = t.mock.method(fs, "readFile", async () => {
+      throw new Error("不应整份读取")
+    })
+    const r = await registry.execute("read", { file_path: relPath(file) }, master)
+    assert.match(r.error, /文档大小超过 20 MB 限制/)
+    assert.equal(readFile.mock.callCount(), 0)
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

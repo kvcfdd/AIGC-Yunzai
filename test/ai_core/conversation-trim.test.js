@@ -21,6 +21,7 @@ const originals = {
   clearUser: store.clearUser,
   clearContext: store.clearContext,
   clearContextMessages: store.clearContextMessages,
+  invalidateContext: store.invalidateContext,
   clearAllChunked: store.clearAllChunked,
   clearAllContextChunked: store.clearAllContextChunked,
   clearOrphanContextChunked: store.clearOrphanContextChunked,
@@ -60,6 +61,9 @@ function mockStore() {
   store.contextRows = () => context
   store.contextTokens = () => context.at(-1)?.context_tokens || 0
   store.hasContext = () => context.length > 0
+  store.invalidateContext = () => {
+    for (const row of context) row.needs_rebuild = 1
+  }
   store.clearContextMessages = () => {
     context = context.filter(row => row.role === "summary")
   }

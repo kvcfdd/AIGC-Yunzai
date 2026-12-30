@@ -15,7 +15,7 @@ function makeWorker() {
 }
 
 function context(overrides = {}) {
-  return { event: { self_id: "9", user_id: "1", isGroup: false, isMaster: true }, worker: makeWorker(), isAmbient: false, ...overrides }
+  return { event: { self_id: "9", user_id: "1", isGroup: false, isMaster: true }, worker: makeWorker(), config: { aigc: { worker: { enable: true } } }, isAmbient: false, ...overrides }
 }
 
 test("worker_task: 四种动作", async () => {

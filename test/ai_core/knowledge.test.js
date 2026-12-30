@@ -6,6 +6,8 @@ import { chunkDocument, markdownSections } from "../../lib/ai_core/knowledge/chu
 import { buildQueryTerms, fuseCandidates, formatSearchResults, searchKnowledge } from "../../lib/ai_core/knowledge/retrieve.js"
 import { resolveRerankConfig } from "../../lib/ai_core/knowledge/rerank.js"
 import { parseFile } from "../../lib/ai_core/knowledge/parse.js"
+import { extractDocument } from "../../lib/ai_core/media/office.js"
+import { docxBuffer, odtBuffer, pdfBuffer, rtfBuffer, xlsxBuffer } from "./document-fixtures.js"
 import { resolveKnowledgeConfig } from "../../lib/ai_core/knowledge/config.js"
 import { SystemPromptBuilder } from "../../lib/ai_core/perception/system-prompt.js"
 import * as store from "../../lib/ai_core/knowledge/store.js"
@@ -52,6 +54,21 @@ test("knowledge query: 中文长句拆出 trigram 与短词", () => {
   assert.ok(trigrams.includes("配置环"))
   assert.ok(shortTerms.includes("配置"))
   assert.ok(!shortTerms.includes("如何"))
+})
+
+test("全文索引不可用时英文长词可通过 LIKE 召回", async t => {
+  const db = new Database(":memory:")
+  t.after(() => db.close())
+  const exec = db.exec.bind(db)
+  t.mock.method(db, "exec", sql => {
+    if (sql.includes("USING fts5")) throw new Error("模拟全文索引不可用")
+    return exec(sql)
+  })
+  store.ensureSchema(db)
+  const kb = store.createKb(db, { name: "临时库" })
+  store.insertDocument(db, { id: "doc", kb_id: kb.id, name: "示例", source_type: "file", created_at: Date.now() }, [{ content: "sqlite database" }])
+  const rows = await searchKnowledge("sqlite", { database: db, config: { aigc: { embeddings: { enable: false } } } })
+  assert.equal(rows.length, 1)
 })
 
 test("knowledge fuse: 稠密全局归一化、稀疏按库归一化", () => {
@@ -163,8 +180,55 @@ test("knowledge parse: Markdown 文件保留标题并标记结构化", async () 
   assert.match(parsed.text, /正文/)
 })
 
-test("knowledge parse: PDF 明确拒绝", async () => {
-  await assert.rejects(() => parseFile({ name: "a.pdf", buffer: Buffer.from("%PDF") }), /暂不支持 PDF/)
+test("knowledge parse: 损坏的 PDF 返回可读错误", async () => {
+  await assert.rejects(() => parseFile({ name: "a.pdf", buffer: Buffer.from("%PDF") }), /PDF 文档解析失败/)
+})
+
+test("knowledge parse: Office、OpenDocument、RTF 与 PDF 统一转为 Markdown", async () => {
+  const cases = [
+    ["库存.docx", docxBuffer(), /# 库存日报/],
+    ["明细.xlsx", xlsxBuffer(), /## 明细/],
+    ["说明.odt", odtBuffer(), /ODT 正文/],
+    ["说明.rtf", rtfBuffer(), /Hello RTF/],
+    ["报告.pdf", pdfBuffer(), /Hello PDF/],
+  ]
+  for (const [name, buffer, pattern] of cases) {
+    const parsed = await parseFile({ name, buffer })
+    assert.equal(parsed.markdown, true, name)
+    assert.equal(parsed.mime, "text/markdown", name)
+    assert.match(parsed.text, pattern, name)
+  }
+  const sniffed = await parseFile({ name: "无后缀 PDF", buffer: pdfBuffer() })
+  assert.match(sniffed.text, /Hello PDF/)
+})
+
+test("knowledge parse: 文本伪装的 .xls 按原文或 HTML 解析", async () => {
+  const csv = await parseFile({ name: "导出.xls", buffer: Buffer.from("编号,数量\n1,20\n"), mime: "application/vnd.ms-excel" })
+  assert.match(csv.text, /1,20/)
+  const html = await parseFile({ name: "导出.xls", buffer: Buffer.from("<!DOCTYPE html><html><body><table><tr><td>编号</td><td>数量</td></tr><tr><td>1</td><td>20</td></tr></table></body></html>"), mime: "application/vnd.ms-excel" })
+  assert.equal(html.markdown, true)
+  assert.match(html.text, /编号/)
+  assert.doesNotMatch(html.text, /<table>/)
+})
+
+test("knowledge parse: 文档解析超时拒绝残缺正文", async () => {
+  await assert.rejects(() => extractDocument(pdfBuffer(), "application/pdf", undefined, 0), /PDF 解析超时/)
+})
+
+test("knowledge parse: HTML 标签开头的 Markdown 与源码保持原文", async () => {
+  const source = '<div align="center">\n\n# 主标题\n\n</div>\n\n<style>.title { color: red; }</style>\n\n## 二级标题\n\n正文 **加粗**\n'
+  const parsed = await parseFile({ name: "README.md", buffer: Buffer.from(source) })
+  assert.equal(parsed.markdown, true)
+  assert.equal(parsed.text, source)
+  const code = await parseFile({ name: "片段.txt", buffer: Buffer.from("<div>源码</div>\n") })
+  assert.equal(code.text, "<div>源码</div>\n")
+})
+
+test("knowledge parse: 文本 .xls 在 UTF-8 边界截断采样时仍按文本解析", async () => {
+  const buffer = Buffer.from("a".repeat(4094) + "中文内容", "utf8")
+  const parsed = await parseFile({ name: "导出.xls", buffer, mime: "application/vnd.ms-excel" })
+  assert.match(parsed.text, /中文内容/)
+  assert.equal(parsed.markdown, false)
 })
 
 test("knowledge store: 文档写入、FTS/LIKE 检索与删除", () => {

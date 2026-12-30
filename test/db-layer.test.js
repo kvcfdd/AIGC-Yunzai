@@ -4,6 +4,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { createRequire } from "node:module"
+import { Sequelize } from "sequelize"
+import sqlite from "../lib/db.js"
 import { createClient } from "../lib/redis/index.js"
 
 const require = createRequire(import.meta.url)
@@ -33,6 +35,11 @@ test("redis: zRange / lRange 区间语义与负索引一致", () => {
     [1, 4],
     [2, 100],
     [-2, -1],
+    [-4, -2],
+    [-10, -3],
+    [-3, -10],
+    [1, -1],
+    [2, -3],
     [-100, 2],
     [0, -1],
     [3, 2],
@@ -72,25 +79,55 @@ test("redis: multi 内复用写事务", async () => {
   client.close()
 })
 
-test("sqlite3 垫片: 共享连接不被 close 关闭，命名参数兼容 : 与 @ 前缀", async () => {
+test("sqlite3 垫片独立管理连接，命名参数兼容 : 与 @ 前缀", async () => {
   const sqlite3 = require("../lib/modules/sqlite3/index.js")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yunzai-sqlite3-"))
   const file = path.join(dir, "shared.db")
   const first = new sqlite3.Database(file)
   const second = new sqlite3.Database(file)
-  const shared = second._db
+  assert.notEqual(first._db, second._db)
 
   first.exec("create table t(a, b)")
   first.close()
-  assert.equal(second._db, shared, "close 不应替换或关闭共享连接")
-  assert.equal(shared.open, true)
+  assert.equal(first._db.open, false)
+  assert.equal(second._db.open, true)
+  assert.throws(() => first.exec("SELECT 1"), /已关闭/)
 
   await new Promise((resolve, reject) => second.run("insert into t values (:a, @b)", { ":a": 1, "@b": 2 }, err => (err ? reject(err) : resolve())))
   const row = await new Promise(resolve => second.get("select a, b from t", (err, row) => resolve(err || row)))
   assert.deepEqual(row, { a: 1, b: 2 })
 
-  // 共享连接按设计存活到进程退出，测试收尾时手动释放
   second.close()
-  shared.close()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test("同一 SQLite 文件中 Sequelize 回滚不影响 Redis，关闭 Redis 不释放宿主连接", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "yunzai-transaction-"))
+  const storage = path.join(dir, "main.db")
+  const client = createClient(storage)
+  const db = sqlite.open(storage)
+  const sql = new Sequelize({ dialect: "sqlite", storage, logging: false })
+  t.after(async () => {
+    await sql.close()
+    client.close()
+    sqlite.forget(storage, db)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  await sql.authenticate()
+  const tx = await sql.transaction()
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    client.set("key", "保留")
+    await sql.query("CREATE TABLE plugin_test (id INTEGER)", { transaction: tx })
+    assert.throws(() => client.set("key", "冲突"), { code: "SQLITE_BUSY" })
+  } finally {
+    await tx.rollback()
+  }
+  assert.equal(client.get("key"), "保留")
+  const pipeline = client.multi().del("key")
+  client.close()
+  assert.equal(client.isReady, false)
+  assert.throws(() => client.set("key", "覆盖"), /已关闭/)
+  await assert.rejects(pipeline.exec(), /已关闭/)
+  assert.equal(db.prepare("SELECT value FROM redis_kv WHERE key = 'key'").pluck().get(), "保留")
 })

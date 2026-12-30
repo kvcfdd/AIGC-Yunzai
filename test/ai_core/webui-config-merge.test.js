@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -16,6 +17,7 @@ fs.mkdirSync(path.join(dir, "config/default_config"), { recursive: true })
 fs.mkdirSync(path.join(dir, "config/config"), { recursive: true })
 fs.writeFileSync(path.join(dir, "config/default_config/bot.yaml"), "file_watch: false\n")
 fs.writeFileSync(path.join(dir, "config/default_config/aigc.yaml"), "{}\n")
+fs.writeFileSync(path.join(dir, "config/default_config/db.yaml"), "storage: main.db\ndialect: sqlite\nlogging: false\n")
 fs.writeFileSync(path.join(dir, "config/default_config/renderer.yaml"), "browser:\n  concurrency: 5\n  idleTime: 30\nserver:\n  enable: false\n")
 fs.writeFileSync(
   path.join(dir, "config/default_config/sample.yaml"),
@@ -35,6 +37,33 @@ const { getConfig, saveConfig, configHistory, getRaw, saveRaw } = await import(p
 test.after(() => {
   process.chdir(originalCwd)
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test("WebUI 表单和原文均保护主库路径与类型，热重载仅更新其他设置", async () => {
+  const { default: cfg } = await import("../../lib/config/config.js")
+  const name = "core:db"
+  const original = getRaw(name)
+  assert.equal(cfg.db.storage, "main.db")
+  await assert.rejects(saveConfig(name, { storage: "other.db" }), { status: 400 })
+  await assert.rejects(saveRaw(name, "dialect: mysql"), { status: 400 })
+  assert.deepEqual(getRaw(name), original)
+  await saveConfig(name, { logging: true })
+  assert.equal(cfg.db.logging, true)
+  fs.writeFileSync("config/config/db.yaml", "storage: other.db\ndialect: mysql\nlogging: false\n")
+  cfg.reloadConfig("db")
+  assert.deepEqual(cfg.db, { storage: "main.db", dialect: "sqlite", logging: false })
+})
+
+test("原子替换失败保留原配置并清除临时文件", async t => {
+  const name = "core:custom"
+  const before = getRaw(name)
+  const files = fs.readdirSync("config/config")
+  t.mock.method(fsp, "rename", async () => {
+    throw new Error("模拟替换失败")
+  })
+  await assert.rejects(saveRaw(name, "extra: 2"), /模拟替换失败/)
+  assert.deepEqual(getRaw(name), before)
+  assert.deepEqual(fs.readdirSync("config/config"), files)
 })
 
 test("webui config: 表单逐层展示默认字段，隐藏用户文件里的旧字段", async () => {

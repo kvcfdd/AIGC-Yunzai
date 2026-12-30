@@ -9,6 +9,7 @@ import db from "../../lib/db.js"
 import cfg from "../../lib/config/config.js"
 import { attachmentIds, summaryAttachments, withAttachmentIndex } from "../../lib/ai_core/media/attachment-refs.js"
 import { normalizeCallToolResult } from "../../lib/ai_core/tools/mcp/result.js"
+import { docxBuffer, pdfBuffer } from "./document-fixtures.js"
 
 // 隔离宿主服务，只替换模型和实际聊天出口。图片经过真实转码、工具循环和 SQLite。
 const database = new Database(":memory:")
@@ -272,6 +273,54 @@ test("附件：ID、缓存路径和成品回传均校验会话和任务，拒绝
   await rm(file)
   await assert.rejects(ai.worker.start({ event: group, prompt: "x", attachments: [id] }), /失效/)
   assert.equal(ai.worker.listForSession({ event: group }).length, 0)
+})
+
+test("附件：前台 media 返回授权文档正文预览，后台 read 校验任务授权并支持续读", async () => {
+  const file = path.join(directory, "attachment-test-" + randomUUID() + ".docx")
+  fixtureFiles.add(file)
+  await writeFile(file, docxBuffer())
+  const { id } = await attachments.register("file", file, null, { event })
+
+  const front = { event, attachments }
+  const preview = await ai.tools.execute("media", { action: "load", source: [id] }, front)
+  assert.equal(preview.error, undefined, preview.error)
+  assert.match(preview.result.text, /# 库存日报/)
+  assert.match(preview.result.text, /正文内容/)
+  assert.doesNotMatch(preview.result.text, /Showing lines|其余内容已省略/)
+  assert.equal(preview.result.file_paths.length, 1)
+
+  const outsider = { ...event, user_id: "outsider" }
+  const blocked = await ai.tools.execute("media", { action: "load", source: [id] }, { event: outsider, attachments })
+  assert.match(blocked.error, /无权/)
+
+  const taskId = "t_doc_" + randomUUID()
+  const workerCtx = { event, attachments, workerState: { taskId } }
+  assert.match((await ai.tools.execute("read", { file_path: id }, workerCtx)).error, /无权/)
+  assert.match((await ai.tools.execute("read", { file_path: file }, workerCtx)).error, /无权/)
+  attachments.grant(taskId, [id], event)
+  const byId = await ai.tools.execute("read", { file_path: id, offset: 3, limit: 2 }, workerCtx)
+  assert.equal(byId.error, undefined, byId.error)
+  assert.match(byId.result, /3: 正文内容/)
+  const byPath = await ai.tools.execute("read", { file_path: file }, workerCtx)
+  assert.equal(byPath.error, undefined, byPath.error)
+  assert.match(byPath.result, /1: # 库存日报/)
+})
+
+test("附件：前台 media 正文解析失败仍返回原件并登记附件 ID", async () => {
+  const file = path.join(directory, "attachment-test-" + randomUUID() + ".pdf")
+  fixtureFiles.add(file)
+  await writeFile(file, pdfBuffer(""))
+  const e = { ...event, user_id: "doc_fail" }
+  const calls = [{ id: "call_media_doc", type: "function", function: { name: "media", arguments: JSON.stringify({ action: "load", source: [file], type: "file" }) } }]
+  const [result] = await executeToolBatch(calls, ai.tools, { event: e, attachments, toolState: {} })
+  assert.equal(result.is_error, false, result.content)
+  assert.match(result.content, /原件正文读取失败：PDF 未提取到文字/)
+  assert.equal(result.file_paths.length, 1)
+  const [id] = result.attachments || []
+  assert.match(id, /^file_[a-f0-9]{24}$/)
+  assert.match(result.content, new RegExp(`文件1=${id}`))
+  const row = database.prepare("SELECT kind, self_id, user_id FROM aigc_attachment WHERE id = ?").get(id)
+  assert.deepEqual({ ...row }, { kind: "file", self_id: e.self_id, user_id: e.user_id })
 })
 
 test("附件：首轮快照前发生重启，追加指令后旧附件仍可按 ID 读取", async () => {
