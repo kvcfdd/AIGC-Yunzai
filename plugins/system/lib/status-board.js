@@ -1,6 +1,8 @@
 import moment from "moment"
+import { hostRedis } from "../../../lib/config/redis.js"
 import { setImmediate } from "node:timers/promises"
 import { sampleCpuUsage, systemResources } from "../../../lib/common/system-info.js"
+import { readStrings } from "../../../lib/common/usage-stats.js"
 
 const number = value => Number(value).toLocaleString("en-US")
 const dayKey = date => date.format("YYYY:MM:DD")
@@ -124,10 +126,16 @@ async function distinctCounts(redis, prefix, rows, direction) {
 
 async function counts(redis, type, scope, dates) {
   const rows = dates.map(date => ({ ...date, receive: 0, send: 0 }))
-  for (const direction of directions) {
-    const prefix = `Yz:count:${direction}:${type}:${scope.key}:`
-    if (scope.distinct) await distinctCounts(redis, prefix, rows, direction)
-    else for (const row of rows) row[direction] = Number(await redis.get(prefix + row.key)) || 0
+  const prefix = direction => `Yz:count:${direction}:${type}:${scope.key}:`
+  if (scope.distinct) {
+    for (const direction of directions) await distinctCounts(redis, prefix(direction), rows, direction)
+  } else {
+    const keys = rows.flatMap(row => directions.map(direction => prefix(direction) + row.key))
+    const values = await readStrings(redis, keys)
+    for (const [index, row] of rows.entries()) {
+      row.receive = Number(values[index * 2]) || 0
+      row.send = Number(values[index * 2 + 1]) || 0
+    }
   }
   return rows
 }
@@ -141,7 +149,7 @@ function trend(rows, label) {
   return { label, received: number(last.receive), sent: number(last.send), series, top: number(top), middle: number(top / 2), empty: !peak }
 }
 
-export async function buildStatusBoard(e, { redis = globalThis.redis, bot = globalThis.Bot, loader, version, now = new Date(), resources } = {}) {
+export async function buildStatusBoard(e, { redis = hostRedis(), bot = globalThis.Bot, loader, version, now = new Date(), resources } = {}) {
   const today = moment(now)
   const query = queryOf(e)
   const date = query.日期 == null ? null : parseDate(query.日期, today)

@@ -2,6 +2,29 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import { getDashboard, buildDateRange, formatDay, parseDay } from "../../lib/webui/dashboard.js"
+import { createClient } from "../../lib/redis/index.js"
+
+test("概览按批读取消息数和 Token，跨页、过期与跨机器人过滤均准确", async t => {
+  const redis = createClient(":memory:")
+  t.after(() => redis.close())
+  for (let i = 0; i < 600; i++) redis.hSet(`aigc:token:2026-11-01:100:main:${i}:300`, { input: 1, output: 2, cache_hit: 1 })
+  redis.set("aigc:token:2026-11-01:100:main:wrong:300", "bad")
+  redis.hSet("aigc:token:2026-11-01:200:main:1:300", { input: 800 })
+  redis.pExpireAt("aigc:token:2026-11-01:100:main:1:300", 1)
+  redis.set("Yz:count:receive:msg:bot:100:2026:11:01", 10)
+  const keys = t.mock.method(redis, "keys")
+  const single = t.mock.method(redis, "hGetAll")
+  const batches = t.mock.method(redis, "pipeline")
+  const mget = t.mock.method(redis, "mGet")
+  const data = await getDashboard({}, { from: "2026-11-01", to: "2026-11-02", bot: "100" }, { redis, cpuUsage: 0 })
+  assert.equal(data.messages.totals.received, 10)
+  assert.equal(data.tokens.totals.total, 1797)
+  assert.equal(data.tokens.totals.cacheHit, 599)
+  assert.equal(keys.mock.callCount(), 0)
+  assert.equal(single.mock.callCount(), 0)
+  assert.ok(batches.mock.callCount() > 1 && batches.mock.callCount() < 10)
+  assert.ok(mget.mock.callCount() > 0)
+})
 
 class FakeRedis {
   constructor() {
@@ -41,6 +64,13 @@ function seed() {
   redis.set("aigc:token:2026-11-02:200:main:200:300", { input: "999", output: "999", cache_hit: "999" })
   return redis
 }
+
+test("通道名与对象内置属性同名时仍能独立汇总", async () => {
+  const redis = new FakeRedis()
+  redis.set("aigc:token:2026-11-01:100:toString:200:300", { input: "3" })
+  const data = await getDashboard({}, { from: "2026-11-01", to: "2026-11-01" }, { redis, cpuUsage: 0 })
+  assert.equal(data.tokens.series[0].channels.toString.input, 3)
+})
 
 test("dashboard: 日期工具", () => {
   assert.equal(formatDay(new Date(2026, 10, 2)), "2026-11-02")

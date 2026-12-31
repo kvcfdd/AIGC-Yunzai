@@ -5,8 +5,9 @@ import os from "node:os"
 import path from "node:path"
 import { registerHooks } from "node:module"
 import { createClient } from "../lib/redis/index.js"
+import initRedis, { hostRedis } from "../lib/config/redis.js"
 
-globalThis.logger = { blue: s => s, red: s => s, mark() {}, error() {}, logger: { mark() {} } }
+globalThis.logger = { blue: s => s, red: s => s, cyan: s => s, mark() {}, error() {}, logger: { mark() {} } }
 globalThis.Bot = { adapter: [], makeLog() {}, em() {}, sleep: async () => {}, sendMasterMsg() {}, fsStat: fs.existsSync, String }
 
 // 只加载宿主方法，跳过日志、信号和真实配置的初始化。
@@ -24,10 +25,86 @@ const hooks = registerHooks({
 const { default: Yunzai } = await import("../lib/bot.js")
 const { default: loader } = await import("../lib/plugins/loader.js")
 const { default: cfg } = await import("../lib/config/config.js")
+const { default: Connect } = await import("../lib/events/connect.js")
+const { disPri } = await import("../plugins/system/disablePrivate.js")
+const { Restart } = await import("../plugins/other/restart.js")
+const { power } = await import("../lib/plugins/power.js")
 const { friend, friendDeal } = await import("../plugins/system/friend.js")
 const { invite, inviteDeal } = await import("../plugins/system/invite.js")
 await import("../plugins/adapter/OneBotv11.js")
 hooks.deregister()
+
+test("并发上线、私聊提示与重启通知各发送一次，冷却到期可再次触发", async t => {
+  const client = createClient(":memory:")
+  const previous = globalThis.Bot
+  let online = 0,
+    tips = 0,
+    restarted = 0
+  globalThis.redis = client
+  globalThis.Bot = {
+    uin: [],
+    getTimeDiff: () => "1 秒",
+    sendMasterMsg() {
+      restarted++
+    },
+  }
+  cfg.bot.online_msg_exp = 1
+  cfg.master = { 1: ["owner"] }
+  cfg.package = { version: "test" }
+  t.after(() => {
+    delete cfg.master
+    delete cfg.package
+    delete cfg.bot.online_msg_exp
+    delete globalThis.redis
+    globalThis.Bot = previous
+    client.close()
+  })
+  const connect = new Connect()
+  const event = {
+    self_id: 1,
+    user_id: 2,
+    reply() {
+      tips++
+    },
+    bot: {
+      pickFriend: () => ({
+        sendMsg() {
+          online++
+        },
+      }),
+    },
+  }
+  const privatePlugin = new disPri()
+  privatePlugin.e = event
+  const restart = new Restart()
+  await power.saveRestart({ time: Date.now() })
+  const fire = () => Promise.all([connect.execute(event), privatePlugin.sendTips(), restart.restartMsg()])
+  await Promise.all([fire(), fire(), fire()])
+  assert.deepEqual([online, tips, restarted], [1, 1, 1])
+  assert.ok(client.ttl("Yz:loginMsg:1") > 0 && client.ttl("Yz:disablePrivate:2") > 0)
+  client.expire("Yz:loginMsg:1", 0)
+  client.expire("Yz:disablePrivate:2", 0)
+  await fire()
+  assert.deepEqual([online, tips, restarted], [2, 2, 1])
+})
+
+test("宿主消息统计固定写入默认库，出错时保留整批回滚", async t => {
+  const client = await initRedis(":memory:")
+  const store = hostRedis()
+  t.after(() => {
+    delete globalThis.redis
+    client.close()
+    store.close()
+  })
+  const key = "Yz:count:receive:msg:group:3:total"
+  await client.set(key, "非整数")
+  await client.select(1)
+  await assert.rejects(loader.saveCount({ self_id: 1, user_id: 2, group_id: 3 }, "receive:msg"))
+  assert.equal(await client.dbSize(), 0)
+  await client.select(0)
+  assert.deepEqual(await client.keys("Yz:count:*"), [key])
+  assert.equal(await client.get(key), "非整数")
+})
 
 test("一条群消息的统计共用一次提交，并保留每个消息段的次数", async t => {
   const client = createClient(":memory:")
@@ -39,8 +116,10 @@ test("一条群消息的统计共用一次提交，并保留每个消息段的�
     client.close()
   })
   const multi = t.mock.method(client, "multi")
+  const writes = t.mock.method(client, "incrBy")
   await loader.count({ self_id: 1, user_id: 2, group_id: 3 }, "receive", [{ type: "image" }, { type: "image" }])
   assert.equal(multi.mock.callCount(), 1)
+  assert.equal(writes.mock.callCount(), 32)
   assert.equal(client.get("Yz:count:receive:image:group:3:total"), "2")
   assert.equal(client.get("Yz:count:receive:msg:user:2:total"), "1")
   assert.equal(client.keys("Yz:count:*").length, 32)

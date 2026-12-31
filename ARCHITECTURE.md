@@ -108,7 +108,7 @@ QQ / OneBot / QQBot / GSUID / stdin
 
 - `Bot.exit()` 先关闭存储客户端；内部启动直接 `process.exit(code)`，外部启动以退出码 255 通知守护进程停止，PM2 模式通过 `pnpm stop` 停止。
 - `Bot.restart()` 先关闭存储客户端；非 Windows 优先 `process.execve` 原地替换；不走原地替换时，内部启动拉起子进程，PM2 模式调用 `pnpm run restart`，外部启动退出后由守护进程拉起。
-- `lib/plugins/power.js` 统一管理聊天命令、定时任务与 WebUI 的开关机状态。关机时插件加载器只向标记 `allowWhenStopped` 的开机和控制台登录插件分发事件，主人仍能发送 `#开机` 或 `#登录`。进程、适配器、WebUI 和定时任务继续运行。关机期间重启会通过 `Yz:restart` 保存关机时间，进程上线后恢复关机状态。
+- `lib/plugins/power.js` 统一管理聊天命令、定时任务与 WebUI 的开关机状态。关机时插件加载器只向标记 `allowWhenStopped` 的开机和控制台登录插件分发事件，主人仍能发送 `#开机` 或 `#登录`。进程、适配器、WebUI 和定时任务继续运行。重启插件通过 `GETDEL` 一次性取出 `Yz:restart`，按记录发送重启通知或恢复关机状态。
 - `/exit` HTTP 端点只接受本机请求。
 
 ## 4. 消息接入与事件总线
@@ -147,7 +147,7 @@ QQ / OneBot / QQBot / GSUID / stdin
 `lib/events/*` 是宿主级监听器：
 
 - `message`、`notice`、`request` 交给 `PluginsLoader.deal(e)`；
-- `connect` 登记 Bot 账号，并按冷却向主人发送上线欢迎消息；
+- `connect` 登记 Bot 账号，按账号通过 `SET NX EX` 设置冷却，写入成功时向主人发送上线欢迎消息。
 - `online` 为一次性启动完成监听，同时是 HTTP/WS 鉴权放行的信号。
 
 `Bot` 同时是 EventEmitter 与**多账号服务定位器**：
@@ -300,15 +300,32 @@ WebUI 位于 `lib/webui`，与主服务共用 Express，挂载在 `/yunzai` 并�
 
 ### 7.2 Redis 兼容层
 
-`lib/redis` 在 SQLite 上提供常用的 node-redis v4 接口。
+`lib/config/redis.js` 创建并管理 `lib/redis/index.js` 的同步存储实例，供宿主通过 `hostRedis()` 访问 0 号库。WebUI 会话和登录密钥、开关机、冷却、统计与清理均使用该实例。`global.redis` 是连接到同一存储的插件客户端。插件的选库、事务、观察和订阅状态与宿主操作隔离。宿主退出时关闭插件客户端和存储，停止后台清扫。独立按路径创建的客户端在最后一个连接关闭时释放存储，文件库的共享 SQLite 连接由宿主管理。
 
-- string、hash、zset、set、list 共用键空间。类型不匹配抛出 `WRONGTYPE`。普通 `SET` 可替换其他类型并清除旧过期时间，支持 `NX`、`XX`、`GET`、`KEEPTTL`、`EX`、`PX`、`EXAT` 和 `PXAT`。
-- 读取时判断过期，后台分批清扫。删除最后一个成员时清除过期时间。整数累加校验有符号 64 位范围，结果超出 JavaScript 安全整数范围时返回 `BigInt`。
-- 有序集合的分数范围默认包含两端，数字前加 `(` 表示排除该端点。列表和有序集合按索引截取排名范围。`SCAN` 按 SQLite 键顺序跨表分页，调用者原样传回游标，返回数值 `0` 表示结束。
-- `multi().exec()` 在单个 SQLite 事务内执行队列，失败整批回滚。每条消息的统计和每次模型调用的用量各自按批提交。
-- 命令提供大写别名。未实现的命令与已关闭客户端上的命令直接抛错。关闭文件客户端保留宿主共享连接。
+插件按 node-redis v4 方式调用，普通命令返回 Promise，支持 `await`、`.then()` 和 `.catch()`。命令名忽略大小写，未实现的方法为 `undefined`，插件可用 `typeof` 或可选链检测能力。插件连接关闭后拒绝后续命令，显式 `connect()` 可重新连接。多个插件共用 `global.redis` 的连接状态，需要跨异步操作使用 `WATCH`、原始 `MULTI`、选库或订阅时，使用独立连接可避免相互干扰。
 
-因此需要新的 Redis 能力时，应在 `lib/redis/` 补充实现，而不是引入真实 Redis 依赖。
+- `sendCommand(["HGETALL", key])` 和 `multi().addCommand([...])` 支持已登记的数据命令，按 Redis 原始回复返回扁平数组、整数标记和字符串分数。对应的高级方法返回对象、布尔值和数字。未知原始命令会报错。兼容范围以进程内插件调用为准。没有 TCP 服务、Lua 脚本、Streams、Geo、HyperLogLog、集群或复制功能。
+- 键、字段、成员、列表元素和字符串支持 Buffer。可按 UTF-8 表示的值存为 TEXT，其他字节存为 BLOB。读取默认按 UTF-8 解码，可用 `await redis.get(redis.commandOptions({ returnBuffers: true }), key)` 取回原始字节。需要保留二进制字段名时使用 `sendCommand(["HGETALL", key], { returnBuffers: true })`，高级方法的对象属性名会转换为字符串。
+- `duplicate({ database, name })` 创建独立客户端，须先 `await client.connect()`。客户端有各自的连接 ID、名称、逻辑库、游标、订阅和事务状态，支持 `connect`、`ready`、`end` 事件。`executeIsolated(fn)` 在回调结束后关闭临时客户端。
+- `SELECT` 在 0 至 15 号逻辑库之间切换。0 号库沿用现有 Redis 表，其他库按需在同一 SQLite 文件中建立带库编号的表。`COPY` 支持跨库和替换目标，`MOVE` 仅向不存在同名键的其他库移动。两者都保留键与哈希字段的期限。`FLUSHDB` 仅清理当前库，`FLUSHALL` 只清理各逻辑库的 Redis 表。插件表和 AI 表不参与清库。
+- `INFO` 报告兼容版本、SQLite 存储引擎和本进程的状态。`CONFIG GET` 提供部分运行参数，`CONFIG SET` 支持进程内的空闲连接超时 `timeout`。`SAVE` 和 `BGSAVE` 对文件库执行或安排 SQLite WAL 检查点，不生成 RDB。
+- string、hash、zset、set、list 共用键空间。类型不匹配抛出 `WRONGTYPE`。`EXISTS` 按传入次数计数，`DEL` 和 `UNLINK` 同步删除并按实际删除的键去重计数。`DBSIZE` 统计未过期的不同键。`RENAME` 可覆盖任意类型的目标键，`RENAMENX` 仅在目标键不存在时生效，重命名保留源键的到期时间。
+- `SET` 支持选项对象、散写参数和单个数字秒数。选项名忽略大小写，支持 `NX`、`XX`、`GET`、`KEEPTTL`、`EX`、`PX`、`EXAT` 和 `PXAT`，未知或冲突选项抛错。普通覆盖清除旧过期时间，同类型直接更新字符串，跨类型清理旧值。
+- `GETDEL`、`GETSET`、`GETEX` 在读取字符串时分别执行删除、替换或过期时间调整。`MGET` 按输入顺序返回，缺失、过期和非字符串键对应 `null`。`MSET`、`MSETNX` 和 `HSET` 接受对象、Map、键值数组或多组散写参数。`MSETNX` 仅在所有键都不存在时写入整批数据。
+- `APPEND`、`STRLEN`、`HSTRLEN` 按字节计长。`GETRANGE`、`SETRANGE` 按字节取闭区间或覆盖内容，越过原串尾部写入时补零。`INCRBY`、`DECRBY`、`HINCRBY` 按有符号 64 位整数保存。全局客户端按 node-redis v4 返回 Number，超出安全整数范围时可用 `GET` 或 `HGET` 读取精确字符串。底层客户端对超出安全整数范围的结果返回 BigInt。`INCRBYFLOAT`、`HINCRBYFLOAT` 参照 Windows Redis 7 的双精度结果返回小数字符串。
+- 位图与字符串共享字节，`GETBIT` 和 `SETBIT` 从最高位开始编号。`BITCOUNT` 和 `BITPOS` 支持按字节或位指定区间。`BITOP` 支持与、或、异或和取反。`BITFIELD` 与 `BITFIELD_RO` 支持跨字节位段，写操作可选溢出策略。`LCS` 按字节返回最长公共子序列、长度或匹配区间。
+- 读取时判断过期，后台分批清扫。过期命令支持秒、毫秒、绝对时间和 `NX`、`XX`、`GT`、`LT` 条件，过期时间必须为整数。`PERSIST` 取消过期，删除最后一个成员时清除过期时间。
+- 首次打开旧库时为 `redis_hash` 增加可空的 `expires_at` 字段和部分索引，原数据没有字段期限。`hExpire(key, fields, seconds, mode)` 等方法逐字段返回结果，支持相对时间、绝对时间、毫秒版本、剩余期限查询与 `hPersist`。`HSET` 覆盖字段时清除字段期限，数值累加保留期限。最后一个字段过期后可复用键名。
+- 列表支持条件追加、按支点插入、按值定位、负索引读写、截取、按值删除和两端批量弹出。`LMOVE`、`RPOPLPUSH` 可跨列表移动或原地旋转。集合支持交并差及其结果写回、交集计数、成员移动、批量判断和随机弹出。`SRANDMEMBER` 的数量为负数时允许重复抽取。
+- `ZADD` 支持条件更新、`CH` 和 `INCR`。有序集合可按排名、分数或同分成员的字典范围查询和删除，支持倒序、范围分页和从两端批量弹出。分数范围默认包含两端，数字前加 `(` 表示排除该端点。字典范围用 `[` 包含端点，用 `(` 排除端点，用 `-` 和 `+` 表示无界。`ZMSCORE` 按输入顺序返回分数，缺失成员对应 `null`。
+- 有序集合支持带分数排名、随机抽取、交并差、交集计数与区间写回。交并集支持权重和聚合方式，普通集合参与时成员分数为 1。`SORT` 支持外部权重、字段查询、分页及写回，`SORT_RO` 只读。
+- 列表和有序集合可用 `LMPOP`、`ZMPOP` 从多个键中选择首个可用键。阻塞弹出和阻塞移动在进程内排队，等待期间不占用 SQLite 写锁，生产者提交后按登记顺序唤醒。超时返回 `null`，断开连接或取消请求会移除等待项。事务内只尝试一次。
+- 同一主库的客户端共用进程内发布订阅，频道跨逻辑库。`subscribe` 和 `pSubscribe` 的监听器接收消息和频道。原始事务中的订阅随事务执行或丢弃。取消订阅和断线会清理监听器。订阅模式下普通数据命令、批次执行和迭代器读取下一页都会报错。
+- `SCAN` 按 SQLite 键顺序跨表分页，支持 `TYPE` 过滤。`HSCAN`、`SSCAN`、`ZSCAN` 按字段名或成员名分页。`HSCAN NOVALUES` 仅返回字段名。各扫描命令支持 `MATCH` 与 `COUNT`，单页可为空。文本前缀按索引先读 TEXT 区间，页内还有余量时再读 BLOB 区间。全局客户端返回数字游标，原始命令返回十进制字符串，零表示结束。每个客户端保留最近 1024 个非零游标的位置。长时间遍历可用对应的异步迭代器，直接按名称续读，逐项返回结果，页间让出事件循环。
+- `WATCH` 借助共享 SQLite 连接的临时触发器跟踪指定库和键，能识别写回原值、过期和 `FLUSHDB` / `FLUSHALL`。观察范围限于当前连接上的写入。`UNWATCH`、事务结束、丢弃和断开连接会解除观察。冲突时 `multi().exec()` 抛出 `WatchError`，原始 `MULTI` 配合 `EXEC` 返回 `null`。
+- `multi()` 和 `pipeline()` 立即返回队列，`discard()` 清空待执行命令。`exec()` 和 `execAsPipeline()` 返回 Promise。插件客户端的 `multi().exec()` 对入队错误返回 `EXECABORT`。`pipeline().exec()` 和 `execAsPipeline()` 继续执行其他命令，并保留连接的 `WATCH` 状态。执行期的单条命令失败时，成功命令仍提交，插件可通过异常的 `replies` 和 `errorIndexes` 检查全部结果与错误下标。纯 `HGETALL` 批次合并查询，遇到类型错误时逐键定位。
+- 宿主消息统计和 Token 写入使用 `hostRedis().multi()` 提交底层 SQLite 事务，任一命令出错整批回滚。旧库首次打开时在事务中更新有序集合排名索引，按成员原始字节排列同分记录。
+- 每条消息的同类消息段先合并次数，再按统计键执行 `INCRBY`。每条消息的统计和每次模型调用的用量各自按批提交。`lib/common/usage-stats.js` 为 WebUI 和状态面板批量读取消息计数。WebUI 与 Token 看板按天扫描用量哈希，每批最多读取 256 个键。群聊看板共用一次扫描，分别汇总当前用户和当前群的记录。
 
 ### 7.3 AIGC 数据
 
@@ -712,6 +729,7 @@ AIGC 入口是 `plugins/system/aigc.js`：
 
 - `plugins/adapter`：平台适配器。
 - `plugins/system`：设置主人与验证、状态统计、Token 看板、AIGC 入口与记忆命令、WebUI 登录、好友与邀请、私聊限制、自动退群、撤回、代发言、Bot 上下线等。
+  - 私聊消息受限时，`disablePrivate.js` 按用户通过 `SET NX EX` 设置 10 秒冷却，同一冷却期只提示一次。
   - `#状态` 为主人生成运行总览，与 WebUI 共用 `lib/common/system-info.js` 的资源采样。`#统计` 支持主人按日期、机器人、用户、群和消息类型查询收发明细，`#状态 详情` 保留账号在线时长和插件加载耗时。普通用户只可查询自己和当前群的消息统计。
 - `plugins/other`：更新、重启、维护任务、版本、发送日志。
 
@@ -732,7 +750,6 @@ AIGC 入口是 `plugins/system/aigc.js`：
 - `package.json` 的 import map 把 `#miao`、`#miao.models` 指向 `plugins/miao-plugin`；
 - `lib/plugins/runtime.js` 直接导入 genshin 的模型与 miao 的版本信息；
 - 标准渲染路径硬编码 miao 的资源与布局目录；
-- genshin 的资源更新器会直接写入 miao 的 `resources/meta-*`；
 - miao-plugin 与 genshin 是独立仓库，修改前先阅读各自目录内的说明与现有代码。
 
 因此移动、重命名或替换这些目录会破坏宿主运行时，不能当作普通可选插件处理。

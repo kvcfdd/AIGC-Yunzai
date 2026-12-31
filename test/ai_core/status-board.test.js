@@ -104,6 +104,16 @@ test("主人消息统计支持按机器人、用户、群、消息类型以及�
   }
 })
 
+test("消息统计批量读取每日收发计数", async t => {
+  const redis = database(t)
+  const bulk = t.mock.method(redis, "mGet")
+  const single = t.mock.method(redis, "get")
+  const view = await buildStatusBoard({ ...event, msg: "#统计 用户 99 群 34" }, { redis, now })
+  assert.ok(view.sections.length > 0)
+  assert.ok(bulk.mock.callCount() > 0)
+  assert.equal(single.mock.callCount(), 0)
+})
+
 test("主人总表对用户数、群聊数按周期去重，能续读 SQLite 字符串游标", async t => {
   const db = database(t)
   let starts = 0

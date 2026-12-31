@@ -1,4 +1,6 @@
 import { formatUsageDate } from "../../lib/ai_core/llm/token-usage.js"
+import { hostRedis } from "../../lib/config/redis.js"
+import { dailyTokenUsage } from "../../lib/common/usage-stats.js"
 
 /** 统计范围：含今天在内的最近 30 天 */
 const RANGE_DAYS = 30
@@ -70,30 +72,6 @@ function addUsage(scope, index, channel, usage) {
   scope.daily[index] += usage.input + usage.output
 }
 
-/** aigc:token:<date>:<bot>:<channel>:<user>:<group|-> */
-function parseUsageKey(key) {
-  const parts = String(key).split(":")
-  if (parts.length !== 7 || parts[0] !== "aigc" || parts[1] !== "token") return null
-  return { date: parts[2], channel: parts[4], user: parts[5], group: parts[6] }
-}
-
-async function listTokenKeys(redis, pattern) {
-  try {
-    return (await redis?.keys?.(pattern)) || []
-  } catch {
-    return []
-  }
-}
-
-async function readUsage(redis, key) {
-  try {
-    const values = (await redis?.hGetAll?.(key)) || {}
-    return { input: Number(values.input) || 0, output: Number(values.output) || 0, cacheHit: Number(values.cache_hit) || 0 }
-  } catch {
-    return null
-  }
-}
-
 function formatShare(percent) {
   if (percent > 0 && percent < 0.1) return "<0.1%"
   if (percent > 99.9 && percent < 100) return ">99.9%"
@@ -136,7 +114,7 @@ function finalizeScope(scope, dates) {
  * 群聊展示当前用户与当前群，私聊展示当前用户，主人私聊额外展示全站总计；
  * 每项都包含近 30 天与今天的消耗，并按调用类型拆分
  */
-export const buildTokenBoard = async ({ redis = globalThis.redis, user_id, group_id, isMaster = false, user_name = "", group_name = "", now = new Date() } = {}) => {
+export const buildTokenBoard = async ({ redis = hostRedis(), user_id, group_id, isMaster = false, user_name = "", group_name = "", now = new Date() } = {}) => {
   const uid = String(user_id || "")
   const gid = String(group_id || "")
   const days = recentDays(RANGE_DAYS, now)
@@ -147,25 +125,12 @@ export const buildTokenBoard = async ({ redis = globalThis.redis, user_id, group
   if (wantGroup) scopes.group = emptyScope()
   if (wantTotal) scopes.total = emptyScope()
 
+  const filter = wantTotal ? {} : { user: uid, group: gid }
   for (const [index, day] of days.entries()) {
-    const base = `aigc:token:${day}:`
-    const keys = new Set()
-    if (wantTotal) {
-      for (const key of await listTokenKeys(redis, `${base}*`)) keys.add(key)
-    } else {
-      for (const key of await listTokenKeys(redis, `${base}*:*:${uid}:*`)) keys.add(key)
-      if (wantGroup) for (const key of await listTokenKeys(redis, `${base}*:*:*:${gid}`)) keys.add(key)
-    }
-
-    for (const key of keys) {
-      const parsed = parseUsageKey(key)
-      if (!parsed || parsed.date !== day) continue
-      const usage = await readUsage(redis, key)
-      if (!usage || (!usage.input && !usage.output && !usage.cacheHit)) continue
-
-      if (parsed.user === uid) addUsage(scopes.user, index, parsed.channel, usage)
-      if (wantGroup && parsed.group === gid) addUsage(scopes.group, index, parsed.channel, usage)
-      if (wantTotal) addUsage(scopes.total, index, parsed.channel, usage)
+    for await (const usage of dailyTokenUsage(redis, day, filter)) {
+      if (usage.userId === uid) addUsage(scopes.user, index, usage.channel, usage)
+      if (wantGroup && usage.groupId === gid) addUsage(scopes.group, index, usage.channel, usage)
+      if (wantTotal) addUsage(scopes.total, index, usage.channel, usage)
     }
   }
 

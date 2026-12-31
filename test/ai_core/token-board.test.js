@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import template from "art-template"
 import { globToRe } from "../../lib/redis/glob.js"
+import { createClient } from "../../lib/redis/index.js"
 import { formatUsageDate } from "../../lib/ai_core/llm/token-usage.js"
 
 globalThis.plugin = class plugin {}
@@ -36,6 +37,21 @@ function sampleRedis() {
     [usageKey({ date: day(30), user: "200", group: "300" })]: { input: "9999", output: "9999" },
   })
 }
+
+test("群内统计每日只扫一次，跨页记录仅计入可见范围", async t => {
+  const redis = createClient(":memory:")
+  t.after(() => redis.close())
+  for (let i = 0; i < 560; i++) redis.hSet(usageKey({ date: day(0), user: String(i), group: "300" }), { input: 1, output: 2 })
+  redis.hSet(usageKey({ date: day(0), user: "200", group: "301" }), { input: 5 })
+  redis.hSet(usageKey({ date: day(0), user: "210", group: "301" }), { input: 999 })
+  const iterations = t.mock.method(redis, "scanIterator")
+  const full = t.mock.method(redis, "keys")
+  const view = await buildTokenBoard({ redis, user_id: "200", group_id: "300", now })
+  assert.equal(view.scopes[0].d30.total, 8)
+  assert.equal(view.scopes[1].d30.total, 1680)
+  assert.equal(iterations.mock.callCount(), 30)
+  assert.equal(full.mock.callCount(), 0)
+})
 
 test("群聊展示当前用户与本群消耗", async () => {
   const view = await buildTokenBoard({ redis: sampleRedis(), user_id: "200", group_id: "300", now })

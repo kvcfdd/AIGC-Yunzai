@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { hostRedis } from "../../lib/config/redis.js"
 
 export default class WebUILogin extends plugin {
   allowWhenStopped = true
@@ -15,16 +16,17 @@ export default class WebUILogin extends plugin {
 
   async login() {
     if (!this.e.isMaster) return true
-    if (!globalThis.redis) return true
+    const client = hostRedis()
+    if (!client) return true
 
     const currentKey = `webui:login:current:${this.e.user_id}`
-    const old = await globalThis.redis.get(currentKey)
-    if (old) await globalThis.redis.del(`webui:login:${old}`)
+    const old = await client.get(currentKey)
+    if (old) await client.del(`webui:login:${old}`)
 
     const key = randomBytes(16).toString("base64url")
     const ttl = 600
-    await globalThis.redis.set(`webui:login:${key}`, "1", { EX: ttl })
-    await globalThis.redis.set(currentKey, key, { EX: ttl })
+    await client.set(`webui:login:${key}`, "1", { EX: ttl })
+    await client.set(currentKey, key, { EX: ttl })
 
     if (this.e.isPrivate) return this.reply(key)
     try {

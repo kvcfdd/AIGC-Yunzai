@@ -1,4 +1,5 @@
 import cfg from "../../lib/config/config.js"
+import { hostRedis } from "../../lib/config/redis.js"
 import { clearPersistentMemory, readProfileNotes } from "../../lib/ai_core/memory/persistent-store.js"
 import { DEFAULT_RETENTION_DAYS, pruneStats } from "../../lib/ai_core/memory/retention.js"
 import { evaluateTrigger } from "../../lib/ai_core/perception/trigger.js"
@@ -160,7 +161,7 @@ export class AigcFallback extends plugin {
     } catch (err) {
       logger.warn(`对话历史清理失败: ${err.message}`)
     }
-    const keys = await pruneStats(globalThis.redis, days)
+    const keys = await pruneStats(hostRedis(), days)
     let tasks = 0
     try {
       tasks = (await Bot.aigc.worker?.prune?.()) || 0

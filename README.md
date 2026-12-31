@@ -5,6 +5,7 @@ AIGC-Yunzai 是基于 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) �
 - 保留 Yunzai 插件模型、事件分发、权限与配置体系。
 - AI Agent：模型可读写工作区、执行命令、操作群与用户、调用插件命令，宿主与插件也可向 Agent 注入消息、注册工具与技能。
 - 内置 WebUI、SQLite 与 Playwright 渲染，无需额外部署 Redis/Valkey 或独立管理服务。
+- **须知**：数据库结构与原库截然不同，数据不能复用，且没有内置迁移相关逻辑。
 
 项目仅供学习交流使用，严禁用于任何商业用途和非法行为
 
@@ -90,7 +91,7 @@ AI Agent 作为宿主子系统运行，与插件系统并列，可通过 `#开�
 <details>
 <summary>与上游差异</summary>
 
-AIGC-Yunzai 以 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) 为基础，主要增加 AI Agent、WebUI 与 SQLite 统一存储，并调整了渲染、协议适配与部分宿主插件。
+AIGC-Yunzai 以 [TRSS-Yunzai](https://github.com/TimeRainStarSky/Yunzai) (3.1.3)为基础，主要增加 AI Agent、WebUI 与 SQLite 统一存储，并调整了渲染、协议适配与部分宿主插件。
 
 | 方面     | 详情                                                                                     |
 | -------- | ---------------------------------------------------------------------------------------- |

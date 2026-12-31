@@ -7,6 +7,7 @@ import { Chalk } from "chalk"
 import { registerWebUI } from "../../lib/webui/index.js"
 import { appendLog } from "../../lib/webui/logs.js"
 import { power } from "../../lib/plugins/power.js"
+import initRedis, { hostRedis } from "../../lib/config/redis.js"
 
 globalThis.logger = Object.assign(new Chalk(), { info() {}, warn() {}, error() {}, logger: { mark() {}, error() {} } })
 const { default: loader } = await import("../../lib/plugins/loader.js")
@@ -17,9 +18,15 @@ const { default: Login } = await import("../../plugins/system/webui-login.js")
 async function setup(t, restart) {
   const app = Object.assign(express(), { skip_auth: [], quiet: [] })
   app.use(compression(), express.json(), express.urlencoded({ extended: false }))
-  globalThis.redis = new Map([["webui:session:test", "1"]])
-  redis.del = redis.delete
   globalThis.Bot = { express: app, url: "http://localhost", stat: { online: 2 }, restart, getTimeDiff: () => "1 秒", makeLog() {} }
+  const client = await initRedis(":memory:")
+  const store = hostRedis()
+  await client.set("webui:session:test", "1")
+  t.after(() => {
+    client.close()
+    store.close()
+    delete globalThis.redis
+  })
   registerWebUI(Bot)
   const server = app.listen(0, "127.0.0.1")
   await once(server, "listening")
@@ -41,6 +48,20 @@ test("控制台的开关机和日志接口仅允许登录会话，拒绝表单�
   assert.equal((await request("/power", { method: "POST", body: new URLSearchParams({ action: "stop" }) })).status, 400)
   assert.equal((await action("exit")).status, 400)
   assert.equal(power.state, "running")
+})
+
+test("插件切库及原始事务不影响控制台会话和一次性密钥", async t => {
+  const { request } = await setup(t)
+  await redis.set("webui:login:once", "1")
+  await redis.select(1)
+  await redis.sendCommand(["MULTI"])
+  assert.equal((await request("/power")).status, 200)
+  assert.equal((await request("/power", { headers: { cookie: "yunzai_webui_session=missing" } })).status, 401)
+  const login = () => request("/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: "once" }) })
+  assert.equal((await login()).status, 200)
+  assert.equal((await login()).status, 401)
+  assert.deepEqual(await redis.sendCommand(["EXEC"]), [])
+  assert.equal(await redis.dbSize(), 0)
 })
 
 test("任务和智能体页面要求登录，写操作只接受 JSON，旧版本返回冲突", async t => {
@@ -82,7 +103,7 @@ test("关机保留主人开机和控制台登录，聊天命令与 WebUI 共享�
   await send("#登录", false)
   assert.deepEqual(replies, [])
   await send("#登录")
-  assert.ok(redis.has(`webui:login:${replies[0]}`))
+  assert.equal(await redis.exists(`webui:login:${replies[0]}`), 1)
   await send("#开机")
   assert.equal((await (await request("/power")).json()).power, "running")
   await send("#测试")
@@ -112,7 +133,7 @@ test("重启先响应，期间拒绝重复操作，关机状态能在启动时�
   power.start()
   await new Restart().restartMsg()
   assert.equal(power.stoppedAt, stopped)
-  assert.ok(!redis.has(power.restartKey))
+  assert.equal(await redis.exists(power.restartKey), 0)
 })
 
 test("重启失败后释放操作锁并清除本次恢复标记", async t => {
@@ -122,7 +143,7 @@ test("重启失败后释放操作锁并清除本次恢复标记", async t => {
   await action("stop")
   assert.equal((await action("restart")).status, 202)
   assert.equal((await action("start")).status, 200)
-  assert.ok(!redis.has(power.restartKey))
+  assert.equal(await redis.exists(power.restartKey), 0)
 })
 
 test("实时日志去色后保留上游文本，限制缓存、增量补发，登出后关闭已有连接", async t => {
@@ -167,7 +188,7 @@ test("实时日志去色后保留上游文本，限制缓存、增量补发，�
   const login = new Login()
   login.e = { user_id: "test", isMaster: true, isPrivate: true, reply: key => write(`发送好友消息：${key}`) }
   await login.login()
-  const key = redis.get("webui:login:current:test")
+  const key = await redis.get("webui:login:current:test")
   assert.ok(key)
   assert.equal((await second.next()).data[0].message, `发送好友消息：${key}`)
   await request("/logout", { method: "POST" })

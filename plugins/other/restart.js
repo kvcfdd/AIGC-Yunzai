@@ -1,4 +1,5 @@
 import cfg from "../../lib/config/config.js"
+import { hostRedis } from "../../lib/config/redis.js"
 import { power } from "../../lib/plugins/power.js"
 
 export class Start extends plugin {
@@ -87,10 +88,9 @@ export class Restart extends plugin {
   }
 
   async restartMsg() {
-    let restart = await redis.get(power.restartKey)
-    if (!restart) return
-    await redis.del(power.restartKey)
-    restart = JSON.parse(restart)
+    const value = await hostRedis().getDel(power.restartKey)
+    if (!value) return
+    const restart = JSON.parse(value)
     if (restart.isStop) return this.stop(restart.time)
 
     const time = Bot.getTimeDiff(restart.time)

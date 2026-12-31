@@ -1,4 +1,5 @@
 import cfg from "../../lib/config/config.js"
+import { hostRedis } from "../../lib/config/redis.js"
 
 export class disPri extends plugin {
   constructor() {
@@ -16,7 +17,7 @@ export class disPri extends plugin {
     /** 发送日志文件，xlsx，json */
     if (this.e.file) {
       if (!/(.*)\.txt|xlsx|json/gi.test(this.e.file?.name)) {
-        this.sendTips()
+        await this.sendTips()
         return "return"
       } else {
         return false
@@ -34,7 +35,7 @@ export class disPri extends plugin {
     let disableReg = `(.*)(${disableAdopt.join("|")})(.*)`
     if (this.e.raw_message) {
       if (!new RegExp(wordReg).test(this.e.raw_message) && (disableAdopt.length === 0 || !new RegExp(disableReg).test(this.e.raw_message))) {
-        this.sendTips()
+        await this.sendTips()
         return "return"
       }
     }
@@ -45,10 +46,8 @@ export class disPri extends plugin {
 
     /** cd */
     const key = `Yz:disablePrivate:${this.e.user_id}`
-    if (await redis.get(key)) return
-
-    this.e.reply(cfg.other.disableMsg)
-    redis.setEx(key, 10, "1")
+    if ((await hostRedis().set(key, "1", { NX: true, EX: 10 })) !== "OK") return
+    return this.e.reply(cfg.other.disableMsg)
   }
 }
 
